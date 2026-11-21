@@ -59,6 +59,8 @@ const TUITION_MODE_OPTIONS: Array<{
   { key: "BOTH", label: "Flexible", icon: Sparkles, desc: "Either works" },
 ];
 
+const MIN_BUDGET = 1000;
+
 const inputClassName =
   "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10";
 const labelClassName = "mb-1.5 block text-xs font-semibold text-slate-700";
@@ -122,8 +124,10 @@ export const TuitionPostForm: React.FC<TuitionPostFormProps> = ({
       setFormError("Add a short title so tutors can quickly understand your need.");
       return;
     }
-    if (!Number.isFinite(budget) || budget <= 0) {
-      setFormError("Enter a monthly budget greater than ৳0.");
+    if (!Number.isFinite(budget) || budget < MIN_BUDGET) {
+      setFormError(
+        `Enter a monthly budget of at least ৳${MIN_BUDGET.toLocaleString()}.`
+      );
       return;
     }
     if (tuitionMode !== "ONLINE" && !area.trim()) {
@@ -218,6 +222,7 @@ export const TuitionPostForm: React.FC<TuitionPostFormProps> = ({
         <form
           id="tuition-post-form"
           onSubmit={handleSubmit}
+          noValidate
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
@@ -337,16 +342,23 @@ export const TuitionPostForm: React.FC<TuitionPostFormProps> = ({
                       <input
                         id="tuition-budget"
                         type="number"
-                        value={budget}
-                        onChange={(event) =>
-                          setBudget(Number(event.target.value))
-                        }
-                        min={1}
-                        step={100}
+                        value={budget === 0 ? "" : budget}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          setBudget(raw === "" ? 0 : Number(raw));
+                        }}
+                        min={MIN_BUDGET}
+                        step={1}
+                        inputMode="numeric"
+                        placeholder="e.g. 5000, 12500, 20000"
                         required
                         className={`${inputClassName} pl-8`}
                       />
                     </div>
+                    <p className="mt-1.5 text-[11px] leading-4 text-slate-500">
+                      Minimum ৳ {MIN_BUDGET.toLocaleString()} — any amount above
+                      that is fine.
+                    </p>
                   </div>
                 </div>
               </div>

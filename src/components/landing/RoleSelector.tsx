@@ -88,6 +88,29 @@ export const RoleSelector: React.FC<{ onSelect: (role: UserRole) => void }> = ({
             Bangladesh's largest tuition marketplace. Connect with verified tutors and students in your neighborhood. No commission, no ads fee, 100% free.
           </p>
         </div>
+        <section
+          aria-labelledby="porabo-intro-video"
+          className="w-full max-w-4xl mx-auto mb-10 sm:mb-14 pb-rise"
+          style={{ animationDelay: '90ms' }}
+        >
+          <h2
+            id="porabo-intro-video"
+            className="text-center text-lg sm:text-xl font-bold text-white mb-4"
+          >
+            Why Porabo?
+          </h2>
+          <div className="rounded-3xl border border-blue-100 bg-white p-2 sm:p-3 shadow-[0_12px_36px_-16px_rgba(37,99,235,0.3)]">
+            <iframe
+              className="block w-full aspect-video rounded-2xl bg-slate-100"
+              src="https://www.youtube.com/embed/iXi61DUMqVE?si=6H7vXfMwkWluUX11"
+              title="Porabo পরিচিতিমূলক ভিডিও"
+              loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+            />
+          </div>
+        </section>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 mb-10 sm:mb-14 pb-rise" style={{ animationDelay: '120ms' }}>
           {roles.map((r) => (
             <button

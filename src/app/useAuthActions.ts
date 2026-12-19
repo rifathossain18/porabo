@@ -127,7 +127,7 @@ export function useAuthActions({
     event.preventDefault();
     setAuthError(null);
     try {
-      cfStartGoogleLogin("login");
+      cfStartGoogleLogin("login", authRoleChoice);
     } catch (error) {
       setAuthError(
         error instanceof Error ? error.message : "Unable to start Google sign-in.",

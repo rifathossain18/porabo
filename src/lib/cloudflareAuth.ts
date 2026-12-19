@@ -51,7 +51,7 @@ export function cfStartGoogleLogin(
   const startUrl = new URL("/api/auth/google/start", apiOrigin);
   startUrl.searchParams.set("origin", window.location.origin);
   startUrl.searchParams.set("flow", flow);
-  if (flow === "register" && role) startUrl.searchParams.set("role", role);
+  if (role) startUrl.searchParams.set("role", role);
   window.location.assign(startUrl.toString());
 }
 

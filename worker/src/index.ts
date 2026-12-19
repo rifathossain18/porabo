@@ -943,13 +943,7 @@ export default {
         }
 
         const email = googleProfile.email.trim().toLowerCase();
-        if (oauthState.flow === 'register') {
-          const existing = await env.DB.prepare(
-            'SELECT id FROM users WHERE email = ?',
-          ).bind(email).first();
-          if (existing) {
-            return redirectWithResult('google_error', 'account_already_registered');
-          }
+        const createRegistrationRedirect = async (): Promise<Response> => {
           const linkedGoogleIdentity = await env.DB.prepare(
             'SELECT userId FROM google_identities WHERE googleSubject = ?',
           ).bind(googleProfile.sub).first();
@@ -983,6 +977,16 @@ export default {
               'Referrer-Policy': 'no-referrer',
             },
           });
+        };
+
+        if (oauthState.flow === 'register') {
+          const existing = await env.DB.prepare(
+            'SELECT id FROM users WHERE email = ?',
+          ).bind(email).first();
+          if (existing) {
+            return redirectWithResult('google_error', 'account_already_registered');
+          }
+          return createRegistrationRedirect();
         }
 
         const row = await env.DB.prepare(
@@ -993,7 +997,7 @@ export default {
           role: string;
           data: string;
         }>();
-        if (!row) return redirectWithResult('google_error', 'account_not_registered');
+        if (!row) return createRegistrationRedirect();
         const userData = JSON.parse(row.data);
         if (userData.googleSubject && userData.googleSubject !== googleProfile.sub) {
           return redirectWithResult('google_error', 'google_signin_failed');

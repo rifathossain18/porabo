@@ -1,7 +1,6 @@
 
 
 import { User, UserRole, UserGender, RegistrationVerificationDocuments } from './types';
-import { cfD1 } from './cloudflareD1';
 
 const TOKEN_KEY = 'porabo_cf_jwt_token';
 const SESSION_USER_KEY = 'porabo_active_session';
@@ -20,7 +19,7 @@ async function authFetch<T>(path: string, body: unknown) {
 }
 
 export async function cfRegister(params: {
-  email: string; password: string; fullName: string; phone: string;
+  email: string; googleRegistrationTicket: string; fullName: string; phone: string;
   guardianName: string; guardianPhone: string;
   role: UserRole; gender: UserGender;
   district: string; areaName: string; exactAddress: string;
@@ -41,31 +40,49 @@ export async function cfRegister(params: {
   }
 }
 
-export function cfStartGoogleLogin(): void {
+export function cfStartGoogleLogin(
+  flow: "login" | "register",
+  role?: UserRole,
+): void {
   if (!API_BASE) {
     throw new Error("Google sign-in is not configured. Please contact Porabo support.");
   }
   const apiOrigin = new URL(API_BASE, window.location.origin);
   const startUrl = new URL("/api/auth/google/start", apiOrigin);
   startUrl.searchParams.set("origin", window.location.origin);
+  startUrl.searchParams.set("flow", flow);
+  if (flow === "register" && role) startUrl.searchParams.set("role", role);
   window.location.assign(startUrl.toString());
 }
 
 export function cfConsumeGoogleAuthRedirect(): {
   code?: string;
+  registrationTicket?: string;
+  email?: string;
+  fullName?: string;
+  role?: UserRole;
   error?: string;
 } | null {
   const params = new URLSearchParams(window.location.hash.slice(1));
   const code = params.get("google_code");
+  const registrationTicket = params.get("google_registration_ticket");
   const error = params.get("google_error");
-  if (!code && !error) return null;
+  if (!code && !registrationTicket && !error) return null;
 
   window.history.replaceState(
     null,
     "",
     `${window.location.pathname}${window.location.search}`,
   );
-  return { code: code || undefined, error: error || undefined };
+  const role = params.get("google_role");
+  return {
+    code: code || undefined,
+    registrationTicket: registrationTicket || undefined,
+    email: params.get("google_email") || undefined,
+    fullName: params.get("google_name") || undefined,
+    role: role === "TUTOR" || role === "STUDENT" ? role : undefined,
+    error: error || undefined,
+  };
 }
 
 export async function cfCompleteGoogleLogin(
@@ -144,13 +161,21 @@ export async function cfValidateAndRefreshSession(): Promise<{
   try {
     const session = cfGetSession();
     if (!session.token || !session.user) return { valid: false };
-    const fresh = await cfD1.getUserById(session.user.id);
-    if (!fresh) {
+    const res = await fetch(`${API_BASE}/api/auth/session`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    if (res.status === 401) {
+      cfLogout();
+      return { valid: false, error: 'Google sign-in required' };
+    }
+    if (!res.ok) return { valid: false, error: `Session validation failed (${res.status})` };
+    const data = await res.json() as { user?: User };
+    if (!data.user) {
       cfLogout();
       return { valid: false, error: 'User no longer exists' };
     }
+    const fresh = data.user;
     localStorage.setItem(SESSION_USER_KEY, JSON.stringify(fresh));
-    localStorage.setItem('porabo_active_session', JSON.stringify(fresh));
     return { valid: true, user: fresh };
   } catch (err: any) {
     return { valid: false, error: err.message };

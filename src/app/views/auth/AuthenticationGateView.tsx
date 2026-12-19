@@ -3,7 +3,6 @@ import { useAppContext } from "../../AppContext";
 import { Toast } from "../../../components/Toast";
 import { LoginForm } from "./LoginForm";
 import { RegistrationForm } from "./RegistrationForm";
-import { ForgotPasswordModal } from "./ForgotPasswordModal";
 
 export function AuthenticationGateView() {
   const {
@@ -15,8 +14,6 @@ export function AuthenticationGateView() {
     setShowAuthForm,
     toastMessage,
     setToastMessage,
-    isForgotPasswordOpen,
-    setIsForgotPasswordOpen,
   } = useAppContext();
 
   const isLogin = authViewTab === "login";
@@ -127,11 +124,6 @@ export function AuthenticationGateView() {
           )}
         </div>
       </main>
-
-      <ForgotPasswordModal
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-      />
 
       <footer className="border-t border-blue-200 bg-white py-4 text-center text-xs text-slate-500 font-mono">
         Porabo &copy; 2026 &bull; Hyper-Local Radius Tuition Platform &bull; All Rights Reserved

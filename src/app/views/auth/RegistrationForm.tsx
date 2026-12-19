@@ -1,6 +1,7 @@
-import { RefreshCw, UserPlus } from "lucide-react";
+import { RefreshCw, ShieldCheck, UserPlus } from "lucide-react";
 import { DistrictSelect } from "../../../components/DistrictSelect";
 import { useAppContext } from "../../AppContext";
+import { cfStartGoogleLogin } from "../../../lib/cloudflareAuth";
 import type { UserGender } from "../../../lib/types";
 import type { RegistrationFormProps } from "./AuthTypes";
 import { RegistrationMediaFields } from "./RegistrationMediaFields";
@@ -12,7 +13,6 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
     registerName,
     setRegisterName,
     registerEmail,
-    setRegisterEmail,
     registerPhone,
     setRegisterPhone,
     registerGuardianName,
@@ -27,18 +27,67 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
     setRegisterArea,
     registerStudentInstitution,
     setRegisterStudentInstitution,
-    registerPassword,
-    setRegisterPassword,
-    registerConfirmPassword,
-    setRegisterConfirmPassword,
-    showRegisterPassword,
+    googleRegistrationTicket,
+    setAuthError,
+    setAuthLoading,
     setRegTeacherDocStep,
     authLoading,
     handleRegisterSubmit,
   } = useAppContext();
 
+  if (!googleRegistrationTicket) {
+    return (
+      <div className="space-y-4">
+        <p className="text-center text-sm text-slate-600">
+          Verify your Google account first. Then complete the registration details to create your Porabo account.
+        </p>
+        <button
+          type="button"
+          disabled={authLoading}
+          onClick={() => {
+            setAuthError(null);
+            setAuthLoading(true);
+            try {
+              cfStartGoogleLogin("register", authRoleChoice);
+            } catch (error) {
+              setAuthLoading(false);
+              setAuthError(
+                error instanceof Error
+                  ? error.message
+                  : "Unable to start Google verification.",
+              );
+            }
+          }}
+          className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-50"
+        >
+          {authLoading ? (
+            <RefreshCw className="h-4 w-4 animate-spin" />
+          ) : (
+            <span aria-hidden="true" className="text-lg font-bold text-blue-600">G</span>
+          )}
+          {authLoading ? "Connecting to Google..." : "Verify with Google"}
+        </button>
+        <p className="text-center text-xs text-slate-500">
+          Google verification is required before registration. Password sign-in is unavailable.
+        </p>
+        <div className="text-center pt-1">
+          <p className="text-xs text-slate-500">
+            Already registered?{" "}
+            <button type="button" onClick={onSwitchToLogin} className="text-emerald-700 hover:underline font-medium">
+              Sign In with Google
+            </button>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+      <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+        <ShieldCheck className="h-4 w-4 shrink-0" />
+        Verified Google account: {registerEmail}
+      </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Full Name</label>
@@ -56,8 +105,7 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Email</label>
-          <input type="email" value={registerEmail} onChange={(event) => setRegisterEmail(event.target.value)} placeholder="your.email@example.com" required className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none" />
-          <p className="mt-1 text-[11px] text-slate-500">Use the same email as your Google account when signing in.</p>
+          <input type="email" value={registerEmail} readOnly required className="min-h-11 w-full cursor-not-allowed rounded-xl border border-slate-300 bg-slate-100 px-3 py-2.5 text-sm text-slate-700 focus:outline-none" />
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Phone (+880)</label>
@@ -134,17 +182,6 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
           onNextStep={(step: 1 | 2 | 3 | 4) => setRegTeacherDocStep(step)}
         />
       )}
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">Password</label>
-          <input type={showRegisterPassword ? "text" : "password"} value={registerPassword} onChange={(event) => setRegisterPassword(event.target.value)} placeholder="Min 6 chars" required className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none" />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">Confirm Password</label>
-          <input type={showRegisterPassword ? "text" : "password"} value={registerConfirmPassword} onChange={(event) => setRegisterConfirmPassword(event.target.value)} placeholder="Re-enter" required className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none" />
-        </div>
-      </div>
 
       <button type="submit" disabled={authLoading} className="w-full py-3 px-4 bg-gradient-to-r from-emerald-700 to-emerald-600 hover:from-emerald-100 hover:to-emerald-700 text-white font-semibold rounded-xl text-sm transition-all shadow-lg shadow-emerald-700/20 flex items-center justify-center gap-2 disabled:opacity-50 mt-1">
         {authLoading ? (

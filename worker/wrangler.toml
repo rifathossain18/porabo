@@ -7,3 +7,7 @@ compatibility_date = "2024-11-01"
 binding = "DB"
 database_name = "porabo-db"
 database_id = "78fe62b7-b849-49de-ba4a-706bccd980cb"
+
+[[r2_buckets]]
+binding = "VERIFICATION_FILES"
+bucket_name = "porabo-private-verification-files"

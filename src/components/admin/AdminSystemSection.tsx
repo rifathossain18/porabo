@@ -106,10 +106,59 @@ export function AdminSystemSection({
               <RefreshCw className="w-3.5 h-3.5" /> Run Data Migration
             </button>
           </div>
+          <div className="bg-white border border-blue-200 rounded-3xl p-5 space-y-3">
+            <h4 className="text-sm font-semibold text-white flex items-center gap-1.5">
+              <Database className="w-4 h-4 text-blue-700" />
+              Move legacy images to R2
+            </h4>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Move existing profile photos and verification images out of D1.
+              Account details and image references remain in D1; image files
+              are stored privately in the configured R2 bucket.
+            </p>
+            <button
+              type="button"
+              onClick={migrateVerificationFiles}
+              className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Migrate old images to R2
+            </button>
+          </div>
         </div>
       )}
     </>
   );
+}
+
+async function migrateVerificationFiles() {
+  if (
+    !confirm(
+      "Copy existing profile and verification images from D1 to the private R2 bucket? This can take multiple batches.",
+    )
+  ) {
+    return;
+  }
+
+  let migrated = 0;
+  let failed = 0;
+  let remaining = 0;
+  try {
+    for (let batch = 0; batch < 100; batch++) {
+      const result = await cfD1.migrateVerificationFiles();
+      migrated += result.migrated;
+      failed += result.failed;
+      remaining = result.remaining;
+      if (remaining === 0 || result.migrated === 0) break;
+    }
+    alert(
+      `R2 migration finished.\nMoved: ${migrated} accounts.\nNeeds attention: ${failed}.\nRemaining: ${remaining}.`,
+    );
+    if (migrated > 0) window.location.reload();
+  } catch (error) {
+    alert(
+      `R2 migration failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+    );
+  }
 }
 
 async function migrateUsers() {

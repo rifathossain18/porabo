@@ -2,6 +2,7 @@
 
 export interface Env {
   DB: D1Database;
+  VERIFICATION_FILES: R2Bucket;
   JWT_SECRET: string;
   ADMIN_JWT_SECRET: string;
   GOOGLE_CLIENT_ID?: string;
@@ -125,7 +126,9 @@ async function getAuth(request: Request, env: Env): Promise<AuthContext> {
   const auth = request.headers.get('Authorization');
   if (auth?.startsWith('Bearer ')) {
     const p = await verifyJwt(auth.slice(7), env.JWT_SECRET);
-    if (p?.sub && !p.purpose) user = { userId: p.sub, email: p.email, role: p.role };
+    if (p?.sub && p.authProvider === 'google' && !p.purpose) {
+      user = { userId: p.sub, email: p.email, role: p.role };
+    }
   }
   return { isAdmin, user };
 }
@@ -164,6 +167,7 @@ function flattenUser(raw: any): any {
         return { ...flat, ...teacherDetails };
       })()
     : u;
+  delete flattened.googleSubject;
   delete flattened.selfiePhotoUrl;
   delete flattened.nidDocumentUrl;
   delete flattened.nidFrontDocumentUrl;
@@ -190,6 +194,230 @@ interface LegacyVerificationDocuments {
   studentIdFront?: string;
   studentIdBack?: string;
   selfie?: string;
+}
+
+interface VerificationImageInput {
+  identityDocumentType: 'NID' | 'BIRTH_CERTIFICATE';
+  identityFront: string;
+  identityBack?: string;
+  studentIdFront: string;
+  studentIdBack?: string;
+  selfie: string;
+}
+
+interface VerificationObjectKeys {
+  profilePictureKey: string;
+  identityFrontKey: string;
+  identityBackKey: string | null;
+  studentIdFrontKey: string;
+  studentIdBackKey: string | null;
+  selfieKey: string;
+}
+
+type VerificationDocumentObjectKeys = Omit<VerificationObjectKeys, 'profilePictureKey'>;
+
+function decodeImageDataUrl(value: string): {
+  contentType: string;
+  bytes: Uint8Array;
+} {
+  const match = value.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match) throw new Error('Invalid image data');
+  const binary = atob(match[2]);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  if (bytes.byteLength > 1_000_000) throw new Error('Image exceeds the per-file size limit');
+  return { contentType: match[1], bytes };
+}
+
+async function storeVerificationImages(
+  env: Env,
+  userId: string,
+  profilePicture: string,
+  documents: VerificationImageInput,
+): Promise<VerificationObjectKeys> {
+  const id = b64uEnc(userId);
+  const version = `${Date.now()}-${b64uBytes(crypto.getRandomValues(new Uint8Array(8)).buffer)}`;
+  const entries = [
+    ['profilePictureKey', `profiles/${id}/${version}`, profilePicture],
+    ['identityFrontKey', `verification/${id}/${version}/identity-front`, documents.identityFront],
+    ['identityBackKey', `verification/${id}/${version}/identity-back`, documents.identityBack],
+    ['studentIdFrontKey', `verification/${id}/${version}/student-id-front`, documents.studentIdFront],
+    ['studentIdBackKey', `verification/${id}/${version}/student-id-back`, documents.studentIdBack],
+    ['selfieKey', `verification/${id}/${version}/selfie`, documents.selfie],
+  ] as const;
+  const keys: Partial<VerificationObjectKeys> = {
+    identityBackKey: null,
+    studentIdBackKey: null,
+  };
+  const results = await Promise.allSettled(entries.map(async ([field, key, value]) => {
+    if (!value) return;
+    const image = decodeImageDataUrl(value);
+    await env.VERIFICATION_FILES.put(key, image.bytes, {
+      httpMetadata: { contentType: image.contentType },
+    });
+    keys[field] = key;
+  }));
+  const uploaded = entries
+    .filter(([field]) => Boolean(keys[field]))
+    .map(([, key]) => key);
+  const failed = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failed) {
+    await Promise.all(uploaded.map((key) => env.VERIFICATION_FILES.delete(key)));
+    throw failed.reason;
+  }
+
+  if (!keys.profilePictureKey || !keys.identityFrontKey ||
+      !keys.studentIdFrontKey || !keys.selfieKey) {
+    await Promise.all(uploaded.map((key) => env.VERIFICATION_FILES.delete(key)));
+    throw new Error('Required registration images are missing');
+  }
+  return keys as VerificationObjectKeys;
+}
+
+async function storeProfileImage(
+  env: Env,
+  userId: string,
+  dataUrl: string,
+): Promise<string> {
+  const image = decodeImageDataUrl(dataUrl);
+  const key =
+    `profiles/${b64uEnc(userId)}/${Date.now()}-${b64uBytes(crypto.getRandomValues(new Uint8Array(8)).buffer)}`;
+  await env.VERIFICATION_FILES.put(key, image.bytes, {
+    httpMetadata: { contentType: image.contentType },
+  });
+  return key;
+}
+
+function stripInlineVerificationImages(userData: any): void {
+  const removeInlineImages = (target: any) => {
+    if (!target || typeof target !== 'object') return;
+    if (isImageDataUrl(target.profilePicture)) delete target.profilePicture;
+    for (const field of [
+      'identityFront',
+      'identityBack',
+      'studentIdFront',
+      'studentIdBack',
+      'selfie',
+      'selfiePhotoUrl',
+      'nidDocumentUrl',
+      'nidFrontDocumentUrl',
+      'nidBackDocumentUrl',
+      'studentIdCardUrl',
+      'verificationDocuments',
+    ]) {
+      delete target[field];
+    }
+  };
+  removeInlineImages(userData);
+  removeInlineImages(userData.teacherDetails);
+}
+
+function verificationReferenceStatement(
+  env: Env,
+  userId: string,
+  documents: VerificationImageInput,
+  keys: VerificationObjectKeys,
+  createdAt: string,
+): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO verification_document_refs
+      (userId, identityDocumentType, identityFrontKey,
+       identityBackKey, studentIdFrontKey, studentIdBackKey, selfieKey, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(userId) DO UPDATE SET
+       identityDocumentType = excluded.identityDocumentType,
+       identityFrontKey = excluded.identityFrontKey,
+       identityBackKey = excluded.identityBackKey,
+       studentIdFrontKey = excluded.studentIdFrontKey,
+       studentIdBackKey = excluded.studentIdBackKey,
+       selfieKey = excluded.selfieKey,
+       createdAt = excluded.createdAt`,
+  ).bind(
+    userId,
+    documents.identityDocumentType,
+    keys.identityFrontKey,
+    keys.identityBackKey,
+    keys.studentIdFrontKey,
+    keys.studentIdBackKey,
+    keys.selfieKey,
+    createdAt,
+  );
+}
+
+function profilePictureReferenceStatement(
+  env: Env,
+  userId: string,
+  objectKey: string,
+  updatedAt: string,
+): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO profile_picture_refs (userId, objectKey, updatedAt)
+     VALUES (?, ?, ?)
+     ON CONFLICT(userId) DO UPDATE SET
+       objectKey = excluded.objectKey,
+       updatedAt = excluded.updatedAt`,
+  ).bind(userId, objectKey, updatedAt);
+}
+
+async function deleteVerificationObjects(
+  env: Env,
+  keys: VerificationObjectKeys | VerificationDocumentObjectKeys,
+): Promise<void> {
+  await Promise.all(
+    Object.values(keys)
+      .filter((key): key is string => Boolean(key))
+      .map((key) => env.VERIFICATION_FILES.delete(key)),
+  );
+}
+
+async function readR2ImageAsDataUrl(env: Env, key: string | null): Promise<string | undefined> {
+  if (!key) return undefined;
+  const object = await env.VERIFICATION_FILES.get(key);
+  if (!object) return undefined;
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  return `data:${object.httpMetadata?.contentType || 'image/jpeg'};base64,${btoa(binary)}`;
+}
+
+async function readStoredVerificationDocuments(
+  env: Env,
+  userId: string,
+): Promise<Record<string, unknown> | null> {
+  const refs = await env.DB.prepare(
+    `SELECT identityDocumentType, identityFrontKey, identityBackKey,
+            studentIdFrontKey, studentIdBackKey, selfieKey, createdAt
+     FROM verification_document_refs WHERE userId = ?`,
+  ).bind(userId).first<{
+    identityDocumentType: string;
+    identityFrontKey: string;
+    identityBackKey: string | null;
+    studentIdFrontKey: string;
+    studentIdBackKey: string | null;
+    selfieKey: string;
+    createdAt: string;
+  }>();
+  if (!refs) return null;
+  const [identityFront, identityBack, studentIdFront, studentIdBack, selfie] =
+    await Promise.all([
+      readR2ImageAsDataUrl(env, refs.identityFrontKey),
+      readR2ImageAsDataUrl(env, refs.identityBackKey),
+      readR2ImageAsDataUrl(env, refs.studentIdFrontKey),
+      readR2ImageAsDataUrl(env, refs.studentIdBackKey),
+      readR2ImageAsDataUrl(env, refs.selfieKey),
+    ]);
+  return {
+    identityDocumentType: refs.identityDocumentType,
+    identityFront,
+    identityBack,
+    studentIdFront,
+    studentIdBack,
+    selfie,
+    createdAt: refs.createdAt,
+  };
 }
 
 function getLegacyVerificationDocuments(userData: any): LegacyVerificationDocuments | null {
@@ -393,14 +621,46 @@ export default {
         return jsonResponse({ status: 'ok', time: new Date().toISOString() });
       }
 
+      const profileImageMatch = path.match(/^\/api\/profile-images\/([^/]+)$/);
+      if (profileImageMatch && method === 'GET') {
+        const userId = decodeURIComponent(profileImageMatch[1]);
+        const reference = await env.DB.prepare(
+          'SELECT objectKey FROM profile_picture_refs WHERE userId = ?',
+        ).bind(userId).first<{ objectKey: string }>();
+        if (!reference) return errorResponse('Profile image not found', 404);
+        const image = await env.VERIFICATION_FILES.get(reference.objectKey);
+        if (!image) return errorResponse('Profile image not found', 404);
+        return new Response(image.body, {
+          headers: {
+            'Content-Type': image.httpMetadata?.contentType || 'application/octet-stream',
+            'Cache-Control': 'public, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
       // ========== REGISTER ==========
       if (path === '/api/auth/register' && method === 'POST') {
         const body = await parseBody(request);
         const email = String(body.email || '').trim().toLowerCase();
-        const password = String(body.password || '');
         if (!email.includes('@')) return errorResponse('Valid email required');
-        if (password.length < 6) return errorResponse('Password must be at least 6 chars');
-        if (!body.fullName || !body.role) return errorResponse('Missing fields');
+        if (!body.fullName || !['STUDENT', 'TUTOR'].includes(body.role)) {
+          return errorResponse('Full name and a valid account role are required');
+        }
+        const googleRegistration = await verifyJwt(
+          String(body.googleRegistrationTicket || ''),
+          env.JWT_SECRET,
+        );
+        if (
+          !googleRegistration ||
+          googleRegistration.purpose !== 'google_registration' ||
+          typeof googleRegistration.email !== 'string' ||
+          typeof googleRegistration.googleSub !== 'string' ||
+          googleRegistration.email.toLowerCase() !== email ||
+          googleRegistration.role !== body.role
+        ) {
+          return errorResponse('Verify this Google account before registering', 401);
+        }
         const guardianName = String(body.guardianName || '').trim();
         const guardianPhone = String(body.guardianPhone || '').trim();
         const guardianPhoneDigits = guardianPhone.replace(/\D/g, '');
@@ -447,17 +707,33 @@ export default {
 
         const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
         if (existing) return errorResponse('Email already registered', 409);
+        const linkedGoogleIdentity = await env.DB.prepare(
+          'SELECT userId FROM google_identities WHERE googleSubject = ?',
+        ).bind(googleRegistration.googleSub).first();
+        if (linkedGoogleIdentity) {
+          return errorResponse('This Google account is already linked to Porabo', 409);
+        }
 
         const {
-          password: _pw,
+          password: _password,
+          googleRegistrationTicket: _ticket,
           teacherDetails,
           verificationDocuments: _documents,
+          profilePicture: _profilePicture,
           institution: _institution,
           ...userData
         } = body;
         const userId = `usr_cf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const mediaKeys = await storeVerificationImages(
+          env,
+          userId,
+          body.profilePicture,
+          verificationDocuments as VerificationImageInput,
+        );
         const user: any = {
           ...userData,
+          profilePicture: `${url.origin}/api/profile-images/${encodeURIComponent(userId)}`,
+          googleSubject: googleRegistration.googleSub,
           guardianName,
           guardianPhone,
           ...(teacherDetails && typeof teacherDetails === 'object' ? teacherDetails : {}),
@@ -466,31 +742,42 @@ export default {
         };
         delete user.teacherDetails;
 
-        const hash = await hashPassword(password);
+        const hash = await hashPassword(
+          b64uBytes(crypto.getRandomValues(new Uint8Array(32)).buffer),
+        );
         const now = new Date().toISOString();
 
-        await env.DB.batch([
-          env.DB.prepare(
-            `INSERT INTO users (id, email, password_hash, data, role, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)`
-          ).bind(userId, email, hash, JSON.stringify(user), body.role, now, now),
-          env.DB.prepare(
-            `INSERT INTO verification_documents
-              (userId, identityDocumentType, identityFront, identityBack, studentIdFront, studentIdBack, selfie, createdAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-          ).bind(
-            userId,
-            verificationDocuments.identityDocumentType,
-            verificationDocuments.identityFront,
-            verificationDocuments.identityBack || null,
-            verificationDocuments.studentIdFront,
-            verificationDocuments.studentIdBack || null,
-            verificationDocuments.selfie,
-            now,
-          ),
-        ]);
-
-        const token = await signJwt({ sub: userId, email, role: body.role }, env.JWT_SECRET);
-        return jsonResponse({ success: true, user, token });
+        try {
+          await env.DB.batch([
+            env.DB.prepare(
+              `INSERT INTO users (id, email, password_hash, data, role, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            ).bind(userId, email, hash, JSON.stringify(user), body.role, now, now),
+            verificationReferenceStatement(
+              env,
+              userId,
+              verificationDocuments as VerificationImageInput,
+              mediaKeys,
+              now,
+            ),
+            profilePictureReferenceStatement(
+              env,
+              userId,
+              mediaKeys.profilePictureKey,
+              now,
+            ),
+            env.DB.prepare(
+              'INSERT INTO google_identities (googleSubject, userId, createdAt) VALUES (?, ?, ?)',
+            ).bind(googleRegistration.googleSub, userId, now),
+          ]);
+        } catch (error) {
+          await deleteVerificationObjects(env, mediaKeys);
+          throw error;
+        }
+        const token = await signJwt(
+          { sub: userId, email, role: body.role, authProvider: 'google' },
+          env.JWT_SECRET,
+        );
+        return jsonResponse({ success: true, user: flattenUser(user), token });
       }
 
       // ========== GOOGLE OAUTH ==========
@@ -521,6 +808,9 @@ export default {
           return errorResponse('Application origin is not allowed', 403);
         }
 
+        const flow = url.searchParams.get('flow') === 'register' ? 'register' : 'login';
+        const requestedRole = url.searchParams.get('role');
+        const role = requestedRole === 'TUTOR' ? 'TUTOR' : 'STUDENT';
         const state = b64uBytes(crypto.getRandomValues(new Uint8Array(32)).buffer);
         const verifier = b64uBytes(crypto.getRandomValues(new Uint8Array(32)).buffer);
         const challenge = b64uBytes(
@@ -539,7 +829,7 @@ export default {
           prompt: 'select_account',
         }).toString();
 
-        const cookieValue = b64uEnc(JSON.stringify({ state, verifier }));
+        const cookieValue = b64uEnc(JSON.stringify({ state, verifier, flow, role }));
         return new Response(null, {
           status: 302,
           headers: {
@@ -582,10 +872,20 @@ export default {
           .map((part) => part.trim())
           .find((part) => part.startsWith('porabo_google_oauth='))
           ?.slice('porabo_google_oauth='.length);
-        let oauthState: { state: string; verifier: string } | null = null;
+        let oauthState: {
+          state: string;
+          verifier: string;
+          flow: 'login' | 'register';
+          role: 'STUDENT' | 'TUTOR';
+        } | null = null;
         try {
           oauthState = cookieValue
-            ? JSON.parse(b64uDec(cookieValue)) as { state: string; verifier: string }
+            ? JSON.parse(b64uDec(cookieValue)) as {
+                state: string;
+                verifier: string;
+                flow: 'login' | 'register';
+                role: 'STUDENT' | 'TUTOR';
+              }
             : null;
         } catch {
           oauthState = null;
@@ -629,23 +929,95 @@ export default {
           return redirectWithResult('google_error', 'google_signin_failed');
         }
         const googleProfile = await profileResponse.json() as {
+          sub?: string;
           email?: string;
           email_verified?: boolean;
+          name?: string;
         };
-        if (!googleProfile.email || googleProfile.email_verified !== true) {
+        if (
+          !googleProfile.sub ||
+          !googleProfile.email ||
+          googleProfile.email_verified !== true
+        ) {
           return redirectWithResult('google_error', 'google_signin_failed');
         }
 
         const email = googleProfile.email.trim().toLowerCase();
-        const row = await env.DB.prepare(
-          'SELECT id, email, role FROM users WHERE email = ?',
-        ).bind(email).first<{ id: string; email: string; role: string }>();
-        if (!row) {
-          return redirectWithResult('google_error', 'account_not_registered');
+        if (oauthState.flow === 'register') {
+          const existing = await env.DB.prepare(
+            'SELECT id FROM users WHERE email = ?',
+          ).bind(email).first();
+          if (existing) {
+            return redirectWithResult('google_error', 'account_already_registered');
+          }
+          const linkedGoogleIdentity = await env.DB.prepare(
+            'SELECT userId FROM google_identities WHERE googleSubject = ?',
+          ).bind(googleProfile.sub).first();
+          if (linkedGoogleIdentity) {
+            return redirectWithResult('google_error', 'google_identity_in_use');
+          }
+          const ticket = await signJwt(
+            {
+              purpose: 'google_registration',
+              email,
+              googleSub: googleProfile.sub,
+              fullName: googleProfile.name || '',
+              role: oauthState.role,
+            },
+            env.JWT_SECRET,
+            10 * 60,
+          );
+          const destination = new URL('/', appOrigin);
+          destination.hash = new URLSearchParams({
+            google_registration_ticket: ticket,
+            google_email: email,
+            google_name: googleProfile.name || '',
+            google_role: oauthState.role,
+          }).toString();
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: destination.toString(),
+              'Set-Cookie': clearCookie,
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+            },
+          });
         }
 
+        const row = await env.DB.prepare(
+          'SELECT id, email, role, data FROM users WHERE email = ?',
+        ).bind(email).first<{
+          id: string;
+          email: string;
+          role: string;
+          data: string;
+        }>();
+        if (!row) return redirectWithResult('google_error', 'account_not_registered');
+        const userData = JSON.parse(row.data);
+        if (userData.googleSubject && userData.googleSubject !== googleProfile.sub) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+        const linkedGoogleIdentity = await env.DB.prepare(
+          'SELECT userId FROM google_identities WHERE googleSubject = ?',
+        ).bind(googleProfile.sub).first<{ userId: string }>();
+        const accountGoogleIdentity = await env.DB.prepare(
+          'SELECT googleSubject FROM google_identities WHERE userId = ?',
+        ).bind(row.id).first<{ googleSubject: string }>();
+        if (
+          (linkedGoogleIdentity && linkedGoogleIdentity.userId !== row.id) ||
+          (accountGoogleIdentity && accountGoogleIdentity.googleSubject !== googleProfile.sub)
+        ) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
         const googleLoginCode = await signJwt(
-          { sub: row.id, email: row.email, role: row.role, purpose: 'google_login' },
+          {
+            sub: row.id,
+            email: row.email,
+            role: row.role,
+            googleSub: googleProfile.sub,
+            purpose: 'google_login',
+          },
           env.JWT_SECRET,
           60,
         );
@@ -659,7 +1031,8 @@ export default {
           !payload ||
           payload.purpose !== 'google_login' ||
           typeof payload.sub !== 'string' ||
-          typeof payload.email !== 'string'
+          typeof payload.email !== 'string' ||
+          typeof payload.googleSub !== 'string'
         ) {
           return errorResponse('Google sign-in code is invalid or expired', 401);
         }
@@ -676,15 +1049,59 @@ export default {
           return errorResponse('Google account is no longer available', 401);
         }
 
-        const user = flattenUser(JSON.parse(row.data));
+        const userData = JSON.parse(row.data);
+        if (userData.googleSubject && userData.googleSubject !== payload.googleSub) {
+          return errorResponse('This account is linked to a different Google account', 401);
+        }
+        const linkedGoogleIdentity = await env.DB.prepare(
+          'SELECT userId FROM google_identities WHERE googleSubject = ?',
+        ).bind(payload.googleSub).first<{ userId: string }>();
+        const accountGoogleIdentity = await env.DB.prepare(
+          'SELECT googleSubject FROM google_identities WHERE userId = ?',
+        ).bind(row.id).first<{ googleSubject: string }>();
+        if (
+          (linkedGoogleIdentity && linkedGoogleIdentity.userId !== row.id) ||
+          (accountGoogleIdentity && accountGoogleIdentity.googleSubject !== payload.googleSub)
+        ) {
+          return errorResponse('This Google account is linked to a different Porabo account', 401);
+        }
+        userData.googleSubject = payload.googleSub;
+        const now = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare('UPDATE users SET data = ?, updatedAt = ? WHERE id = ?')
+            .bind(JSON.stringify(userData), now, row.id),
+          env.DB.prepare(
+            'INSERT INTO google_identities (googleSubject, userId, createdAt) VALUES (?, ?, ?) ON CONFLICT(googleSubject) DO NOTHING',
+          ).bind(payload.googleSub, row.id, now),
+        ]);
+        const user = flattenUser(userData);
         user.id = row.id;
         user.email = row.email;
         user.role = row.role;
         const token = await signJwt(
-          { sub: row.id, email: row.email, role: row.role },
+          { sub: row.id, email: row.email, role: row.role, authProvider: 'google' },
           env.JWT_SECRET,
         );
         return jsonResponse({ success: true, user, token });
+      }
+
+      if (path === '/api/auth/session' && method === 'GET') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.user) return errorResponse('Google sign-in required', 401);
+        const row = await env.DB.prepare(
+          'SELECT id, email, role, data FROM users WHERE id = ?',
+        ).bind(ctx.user.userId).first<{
+          id: string;
+          email: string;
+          role: string;
+          data: string;
+        }>();
+        if (!row) return errorResponse('Account no longer exists', 401);
+        const user = flattenUser(JSON.parse(row.data));
+        user.id = row.id;
+        user.email = row.email;
+        user.role = row.role;
+        return jsonResponse({ user });
       }
 
       // ========== LOGIN ==========
@@ -694,15 +1111,7 @@ export default {
 
       // ========== UPDATE PASSWORD ==========
       if (path === '/api/auth/update-password' && method === 'POST') {
-        const ctx = await getAuth(request, env);
-        if (!ctx.user) return errorResponse('Unauthorized', 401);
-        const body = await parseBody(request);
-        const pw = String(body.newPassword || '');
-        if (pw.length < 6) return errorResponse('Password must be at least 6 chars');
-        const hash = await hashPassword(pw);
-        await env.DB.prepare('UPDATE users SET password_hash = ?, updatedAt = ? WHERE id = ?')
-          .bind(hash, new Date().toISOString(), ctx.user.userId).run();
-        return jsonResponse({ success: true });
+        return errorResponse('Password authentication is disabled. Use Google sign-in.', 410);
       }
 
       // ========== ADMIN: MANUAL MIGRATE ==========
@@ -796,6 +1205,8 @@ export default {
         }
 
         if (method === 'GET') {
+          const storedDocuments = await readStoredVerificationDocuments(env, userId);
+          if (storedDocuments) return jsonResponse(storedDocuments);
           const documents = await env.DB.prepare(
             `SELECT identityDocumentType, identityFront, identityBack,
                     studentIdFront, studentIdBack, selfie
@@ -865,7 +1276,7 @@ export default {
           const now = new Date().toISOString();
           const updatedUser = {
             ...currentUser,
-            profilePicture,
+            profilePicture: `${url.origin}/api/profile-images/${encodeURIComponent(userId)}`,
             institution,
             department,
             academicYear,
@@ -877,35 +1288,56 @@ export default {
             verificationRejectionReason: undefined,
             verificationSubmittedAt: now,
           };
-          await env.DB.batch([
-            env.DB.prepare(
-              'UPDATE users SET data = ?, updatedAt = ? WHERE id = ?',
-            ).bind(JSON.stringify(updatedUser), now, userId),
-            env.DB.prepare(
-              `INSERT INTO verification_documents
-                (userId, identityDocumentType, identityFront, identityBack,
-                 studentIdFront, studentIdBack, selfie, createdAt)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(userId) DO UPDATE SET
-                 identityDocumentType = excluded.identityDocumentType,
-                 identityFront = excluded.identityFront,
-                 identityBack = excluded.identityBack,
-                 studentIdFront = excluded.studentIdFront,
-                 studentIdBack = excluded.studentIdBack,
-                 selfie = excluded.selfie,
-                 createdAt = excluded.createdAt`,
-            ).bind(
-              userId,
-              verificationDocuments.identityDocumentType,
-              verificationDocuments.identityFront,
-              verificationDocuments.identityBack || null,
-              verificationDocuments.studentIdFront,
-              verificationDocuments.studentIdBack || null,
-              verificationDocuments.selfie,
-              now,
-            ),
-          ]);
-          return jsonResponse({ success: true, user: updatedUser });
+          const previousRefs = await env.DB.prepare(
+            `SELECT identityFrontKey, identityBackKey,
+                    studentIdFrontKey, studentIdBackKey, selfieKey
+             FROM verification_document_refs WHERE userId = ?`,
+          ).bind(userId).first<VerificationDocumentObjectKeys>();
+          const previousProfileRef = await env.DB.prepare(
+            'SELECT objectKey FROM profile_picture_refs WHERE userId = ?',
+          ).bind(userId).first<{ objectKey: string }>();
+          const previousProfileImage = isImageDataUrl(profilePicture)
+            ? profilePicture
+            : await readR2ImageAsDataUrl(env, previousProfileRef?.objectKey || null);
+          if (!previousProfileImage) {
+            return errorResponse('Upload a new profile photo before resubmitting', 400);
+          }
+          const mediaKeys = await storeVerificationImages(
+            env,
+            userId,
+            previousProfileImage,
+            verificationDocuments as VerificationImageInput,
+          );
+          try {
+            await env.DB.batch([
+              env.DB.prepare(
+                'UPDATE users SET data = ?, updatedAt = ? WHERE id = ?',
+              ).bind(JSON.stringify(updatedUser), now, userId),
+              verificationReferenceStatement(
+                env,
+                userId,
+                verificationDocuments as VerificationImageInput,
+                mediaKeys,
+                now,
+              ),
+              profilePictureReferenceStatement(
+                env,
+                userId,
+                mediaKeys.profilePictureKey,
+                now,
+              ),
+              env.DB.prepare('DELETE FROM verification_documents WHERE userId = ?')
+                .bind(userId),
+            ]);
+          } catch (error) {
+            await deleteVerificationObjects(env, mediaKeys);
+            throw error;
+          }
+          if (previousRefs) await deleteVerificationObjects(env, previousRefs);
+          if (previousProfileRef) {
+            await env.VERIFICATION_FILES.delete(previousProfileRef.objectKey);
+          }
+          return jsonResponse({ success: true, user: flattenUser(updatedUser) });
         }
       }
 
@@ -933,14 +1365,154 @@ export default {
       }
 
       const verificationDocumentsMatch = path.match(/^\/api\/admin\/verification-documents\/([^/]+)$/);
+      if (path === '/api/admin/migrate-verification-files' && method === 'POST') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
+
+        const candidates = await env.DB.prepare(
+          `SELECT u.id, u.data
+           FROM users u
+           LEFT JOIN verification_document_refs r ON r.userId = u.id
+           WHERE r.userId IS NULL
+             AND (
+               EXISTS (SELECT 1 FROM verification_documents d WHERE d.userId = u.id)
+               OR (
+                 COALESCE(
+                   json_extract(u.data, '$.profilePicture'),
+                   json_extract(u.data, '$.teacherDetails.profilePicture')
+                 ) LIKE 'data:image/%'
+                 AND (
+                   json_extract(u.data, '$.verificationDocuments.identityFront') IS NOT NULL
+                   OR json_extract(u.data, '$.identityFront') IS NOT NULL
+                   OR json_extract(u.data, '$.nidFrontDocumentUrl') IS NOT NULL
+                   OR json_extract(u.data, '$.studentIdCardUrl') IS NOT NULL
+                   OR json_extract(u.data, '$.teacherDetails.verificationDocuments.identityFront') IS NOT NULL
+                   OR json_extract(u.data, '$.teacherDetails.identityFront') IS NOT NULL
+                 )
+               )
+             )
+           ORDER BY u.createdAt
+           LIMIT 10`,
+        ).all<{ id: string; data: string }>();
+        let migrated = 0;
+        let failed = 0;
+
+        for (const candidate of candidates.results || []) {
+          let mediaKeys: VerificationObjectKeys | null = null;
+          try {
+            const userData = JSON.parse(candidate.data);
+            const legacyRow = await env.DB.prepare(
+              `SELECT identityDocumentType, identityFront, identityBack,
+                      studentIdFront, studentIdBack, selfie, createdAt
+               FROM verification_documents WHERE userId = ?`,
+            ).bind(candidate.id).first<{
+              identityDocumentType: 'NID' | 'BIRTH_CERTIFICATE';
+              identityFront: string;
+              identityBack: string | null;
+              studentIdFront: string;
+              studentIdBack: string | null;
+              selfie: string;
+              createdAt: string;
+            }>();
+            const legacy = legacyRow || getLegacyVerificationDocuments(userData);
+            const profilePicture =
+              userData.profilePicture || userData.teacherDetails?.profilePicture;
+            if (
+              !legacy ||
+              !isImageDataUrl(profilePicture) ||
+              !isImageDataUrl(legacy.identityFront) ||
+              !isImageDataUrl(legacy.studentIdFront) ||
+              !isImageDataUrl(legacy.selfie)
+            ) {
+              failed++;
+              continue;
+            }
+
+            const documents: VerificationImageInput = {
+              identityDocumentType: legacy.identityDocumentType,
+              identityFront: legacy.identityFront,
+              identityBack: legacy.identityBack || undefined,
+              studentIdFront: legacy.studentIdFront,
+              studentIdBack: legacy.studentIdBack || undefined,
+              selfie: legacy.selfie,
+            };
+            mediaKeys = await storeVerificationImages(
+              env,
+              candidate.id,
+              profilePicture,
+              documents,
+            );
+            const now = new Date().toISOString();
+            userData.profilePicture =
+              `${url.origin}/api/profile-images/${encodeURIComponent(candidate.id)}`;
+            stripInlineVerificationImages(userData);
+            await env.DB.batch([
+              env.DB.prepare('UPDATE users SET data = ?, updatedAt = ? WHERE id = ?')
+                .bind(JSON.stringify(userData), now, candidate.id),
+              verificationReferenceStatement(
+                env,
+                candidate.id,
+                documents,
+                mediaKeys,
+                legacyRow?.createdAt || now,
+              ),
+              profilePictureReferenceStatement(
+                env,
+                candidate.id,
+                mediaKeys.profilePictureKey,
+                now,
+              ),
+              env.DB.prepare('DELETE FROM verification_documents WHERE userId = ?')
+                .bind(candidate.id),
+            ]);
+            migrated++;
+          } catch (error) {
+            if (mediaKeys) await deleteVerificationObjects(env, mediaKeys);
+            console.error(`[media-migration] User ${candidate.id} failed`, error);
+            failed++;
+          }
+        }
+
+        const remaining = await env.DB.prepare(
+          `SELECT COUNT(*) AS count
+           FROM users u
+           LEFT JOIN verification_document_refs r ON r.userId = u.id
+           WHERE r.userId IS NULL
+             AND (
+               EXISTS (SELECT 1 FROM verification_documents d WHERE d.userId = u.id)
+               OR (
+                 COALESCE(
+                   json_extract(u.data, '$.profilePicture'),
+                   json_extract(u.data, '$.teacherDetails.profilePicture')
+                 ) LIKE 'data:image/%'
+                 AND (
+                   json_extract(u.data, '$.verificationDocuments.identityFront') IS NOT NULL
+                   OR json_extract(u.data, '$.identityFront') IS NOT NULL
+                   OR json_extract(u.data, '$.nidFrontDocumentUrl') IS NOT NULL
+                   OR json_extract(u.data, '$.studentIdCardUrl') IS NOT NULL
+                   OR json_extract(u.data, '$.teacherDetails.verificationDocuments.identityFront') IS NOT NULL
+                   OR json_extract(u.data, '$.teacherDetails.identityFront') IS NOT NULL
+                 )
+               )
+             )`,
+        ).first<{ count: number }>();
+        return jsonResponse({
+          migrated,
+          failed,
+          remaining: Number(remaining?.count || 0),
+        });
+      }
+
       if (verificationDocumentsMatch && method === 'GET') {
         const ctx = await getAuth(request, env);
         if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
         const userId = decodeURIComponent(verificationDocumentsMatch[1]);
+        const storedDocuments = await readStoredVerificationDocuments(env, userId);
+        if (storedDocuments) return jsonResponse(storedDocuments);
         const documents = await env.DB.prepare(
           `SELECT identityDocumentType, identityFront, identityBack,
                   studentIdFront, studentIdBack, selfie, createdAt
-           FROM verification_documents WHERE userId = ?`
+           FROM verification_documents WHERE userId = ?`,
         ).bind(userId).first();
         if (documents) return jsonResponse(documents);
 
@@ -964,19 +1536,61 @@ export default {
         if (!rawUser.id) return errorResponse('Missing user.id');
         if (!ctx.isAdmin && ctx.user!.userId !== rawUser.id) return errorResponse('Forbidden', 403);
 
-        const { password: _p, password_hash: _ph, teacherDetails, ...rest } = rawUser;
+        const {
+          password: _p,
+          password_hash: _ph,
+          teacherDetails,
+          ...rest
+        } = rawUser;
         const user: any = { ...rest, ...(teacherDetails && typeof teacherDetails === 'object' ? teacherDetails : {}) };
         delete user.teacherDetails;
+        stripInlineVerificationImages(user);
 
         const now = new Date().toISOString();
         const existing = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(user.id).first();
-        if (existing) {
-          await env.DB.prepare('UPDATE users SET data = ?, role = ?, updatedAt = ? WHERE id = ?')
-            .bind(JSON.stringify(user), user.role || 'STUDENT', now, user.id).run();
-        } else {
-          await env.DB.prepare(
-            `INSERT INTO users (id, email, password_hash, data, role, createdAt, updatedAt) VALUES (?, ?, 'RE_REGISTER_REQUIRED', ?, ?, ?, ?)`
-          ).bind(user.id, user.email || '', JSON.stringify(user), user.role || 'STUDENT', now, now).run();
+        const profilePictureData = isImageDataUrl(rawUser.profilePicture)
+          ? rawUser.profilePicture
+          : null;
+        let newProfileKey: string | null = null;
+        let previousProfileKey: string | null = null;
+        try {
+          if (profilePictureData) {
+            const previous = await env.DB.prepare(
+              'SELECT objectKey FROM profile_picture_refs WHERE userId = ?',
+            ).bind(user.id).first<{ objectKey: string }>();
+            previousProfileKey = previous?.objectKey || null;
+            newProfileKey = await storeProfileImage(env, user.id, profilePictureData);
+            user.profilePicture =
+              `${url.origin}/api/profile-images/${encodeURIComponent(user.id)}`;
+          }
+          const statements: D1PreparedStatement[] = existing
+            ? [
+                env.DB.prepare(
+                  'UPDATE users SET data = ?, role = ?, updatedAt = ? WHERE id = ?',
+                ).bind(JSON.stringify(user), user.role || 'STUDENT', now, user.id),
+              ]
+            : [
+                env.DB.prepare(
+                  `INSERT INTO users (id, email, password_hash, data, role, createdAt, updatedAt)
+                   VALUES (?, ?, 'RE_REGISTER_REQUIRED', ?, ?, ?, ?)`,
+                ).bind(user.id, user.email || '', JSON.stringify(user), user.role || 'STUDENT', now, now),
+              ];
+          if (newProfileKey) {
+            statements.push(
+              profilePictureReferenceStatement(env, user.id, newProfileKey, now),
+            );
+            await env.DB.batch(statements);
+          } else if (existing) {
+            await statements[0].run();
+          } else {
+            await statements[0].run();
+          }
+        } catch (error) {
+          if (newProfileKey) await env.VERIFICATION_FILES.delete(newProfileKey);
+          throw error;
+        }
+        if (newProfileKey && previousProfileKey) {
+          await env.VERIFICATION_FILES.delete(previousProfileKey);
         }
         return jsonResponse({ success: true, user });
       }

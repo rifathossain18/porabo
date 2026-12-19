@@ -75,6 +75,8 @@ export function useAppController() {
 
   const [authViewTab, setAuthViewTab] = useState<"login" | "register">("login");
   const [authRoleChoice, setAuthRoleChoice] = useState<UserRole>("STUDENT");
+  const [googleRegistrationTicket, setGoogleRegistrationTicket] =
+    useState<string | null>(null);
 
   // Login form fields
   const [loginEmail, setLoginEmail] = useState<string>("");
@@ -92,11 +94,6 @@ export function useAppController() {
   const [registerArea, setRegisterArea] = useState<string>("Dhanmondi");
   const [registerStudentInstitution, setRegisterStudentInstitution] =
     useState<string>("");
-  const [registerPassword, setRegisterPassword] = useState<string>("");
-  const [registerConfirmPassword, setRegisterConfirmPassword] =
-    useState<string>("");
-  const [showRegisterPassword, setShowRegisterPassword] =
-    useState<boolean>(false);
 
   // Teacher specific registration verification fields
   const [regTeacherInstitution, setRegTeacherInstitution] =
@@ -419,8 +416,7 @@ export function useAppController() {
     registerDistrict,
     registerArea,
     registerStudentInstitution,
-    registerPassword,
-    registerConfirmPassword,
+    googleRegistrationTicket,
     regTeacherInstitution,
     regTeacherDepartment,
     regTeacherAcademicYear,
@@ -442,6 +438,7 @@ export function useAppController() {
     setRegStudentIdFront,
     setRegStudentIdBack,
     setRegSelfiePhoto,
+    setGoogleRegistrationTicket,
     forgotPasswordEmail,
     newPasswordAfterReset,
     setAuthLoading,
@@ -460,17 +457,36 @@ export function useAppController() {
     if (!redirect) return;
 
     setShowAuthForm(true);
-    setAuthViewTab("login");
     if (redirect.error) {
       const message =
         redirect.error === "account_not_registered"
           ? "No Porabo account uses this Google email. Please register first."
-          : redirect.error === "oauth_config_missing"
-            ? "Google sign-in is not configured yet. Please contact Porabo support."
-            : "Google sign-in could not be completed. Please try again.";
+          : redirect.error === "account_already_registered"
+            ? "This Google email already has a Porabo account. Please sign in."
+            : redirect.error === "google_identity_in_use"
+              ? "This Google account is already linked to Porabo. Sign in with its registered email."
+              : redirect.error === "oauth_config_missing"
+                ? "Google sign-in is not configured yet. Please contact Porabo support."
+                : "Google sign-in could not be completed. Please try again.";
+      setAuthViewTab(
+        redirect.error === "account_already_registered" ||
+          redirect.error === "google_identity_in_use"
+          ? "login"
+          : "register",
+      );
       setAuthError(message);
       return;
     }
+    if (redirect.registrationTicket) {
+      setGoogleRegistrationTicket(redirect.registrationTicket);
+      setAuthRoleChoice(redirect.role || "STUDENT");
+      setRegisterEmail(redirect.email || "");
+      setRegisterName(redirect.fullName || "");
+      setAuthViewTab("register");
+      setAuthError(null);
+      return;
+    }
+    setAuthViewTab("login");
     if (!redirect.code) {
       setAuthError("Google sign-in could not be completed. Please try again.");
       return;
@@ -676,6 +692,8 @@ export function useAppController() {
     authViewTab,
     setAuthViewTab,
     authRoleChoice,
+    googleRegistrationTicket,
+    setGoogleRegistrationTicket,
     setAuthRoleChoice,
     loginEmail,
     setLoginEmail,
@@ -701,12 +719,6 @@ export function useAppController() {
     setRegisterArea,
     registerStudentInstitution,
     setRegisterStudentInstitution,
-    registerPassword,
-    setRegisterPassword,
-    registerConfirmPassword,
-    setRegisterConfirmPassword,
-    showRegisterPassword,
-    setShowRegisterPassword,
     regTeacherInstitution,
     setRegTeacherInstitution,
     regTeacherDepartment,

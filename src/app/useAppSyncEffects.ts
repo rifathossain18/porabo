@@ -78,6 +78,8 @@ export function useAppSyncEffects({
             }
             return previous;
           });
+        } else if (result.error === "Google sign-in required" || result.error === "User no longer exists") {
+          setCurrentUser(null);
         }
       } catch (error) {
         console.debug("Periodic session refresh:", error);

@@ -34,8 +34,7 @@ interface AuthActionsOptions {
   registerDistrict: string;
   registerArea: string;
   registerStudentInstitution: string;
-  registerPassword: string;
-  registerConfirmPassword: string;
+  googleRegistrationTicket: string | null;
   regTeacherInstitution: string;
   regTeacherDepartment: string;
   regTeacherAcademicYear: string;
@@ -57,6 +56,7 @@ interface AuthActionsOptions {
   setRegStudentIdFront: Dispatch<SetStateAction<string | null>>;
   setRegStudentIdBack: Dispatch<SetStateAction<string | null>>;
   setRegSelfiePhoto: Dispatch<SetStateAction<string | null>>;
+  setGoogleRegistrationTicket: Dispatch<SetStateAction<string | null>>;
   forgotPasswordEmail: string;
   newPasswordAfterReset: string;
   setAuthLoading: Dispatch<SetStateAction<boolean>>;
@@ -89,8 +89,7 @@ export function useAuthActions({
   registerDistrict,
   registerArea,
   registerStudentInstitution,
-  registerPassword,
-  registerConfirmPassword,
+  googleRegistrationTicket,
   regTeacherInstitution,
   regTeacherDepartment,
   regTeacherAcademicYear,
@@ -112,6 +111,7 @@ export function useAuthActions({
   setRegStudentIdFront,
   setRegStudentIdBack,
   setRegSelfiePhoto,
+  setGoogleRegistrationTicket,
   forgotPasswordEmail,
   newPasswordAfterReset,
   setAuthLoading,
@@ -127,7 +127,7 @@ export function useAuthActions({
     event.preventDefault();
     setAuthError(null);
     try {
-      cfStartGoogleLogin();
+      cfStartGoogleLogin("login");
     } catch (error) {
       setAuthError(
         error instanceof Error ? error.message : "Unable to start Google sign-in.",
@@ -163,12 +163,8 @@ export function useAuthActions({
       setAuthError("Please enter a valid guardian mobile number.");
       return;
     }
-    if (!registerPassword || registerPassword.length < 6) {
-      setAuthError("Password must be at least 6 characters long.");
-      return;
-    }
-    if (registerPassword !== registerConfirmPassword) {
-      setAuthError("Passwords do not match. Please re-enter.");
+    if (!googleRegistrationTicket) {
+      setAuthError("Verify your Google account before creating a Porabo account.");
       return;
     }
 
@@ -228,7 +224,7 @@ export function useAuthActions({
     try {
       const result = await cfRegister({
         email,
-        password: registerPassword,
+        googleRegistrationTicket,
         fullName: registerName,
         phone: registerPhone,
         guardianName,
@@ -309,6 +305,7 @@ export function useAuthActions({
         setRegStudentIdFront(null);
         setRegStudentIdBack(null);
         setRegSelfiePhoto(null);
+        setGoogleRegistrationTicket(null);
         setAuthLoading(false);
         showToast(
           `Account created successfully. Signed in as ${authRoleChoice === "STUDENT" ? "Student" : "Teacher"}.`,

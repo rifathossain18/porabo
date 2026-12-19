@@ -110,6 +110,17 @@ class CloudflareD1Service {
     }
   }
 
+  async migrateVerificationFiles(): Promise<{
+    migrated: number;
+    failed: number;
+    remaining: number;
+  }> {
+    return this.apiFetch('/api/admin/migrate-verification-files', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
   public purgeLegacyLocalData(): void {
     try {
       const KEYS = [

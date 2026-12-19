@@ -14,6 +14,10 @@ import {
   NotificationItem,
 } from "../lib/types";
 import { cfD1 } from "../lib/cloudflareD1";
+import {
+  cfCompleteGoogleLogin,
+  cfConsumeGoogleAuthRedirect,
+} from "../lib/cloudflareAuth";
 import { useAppViewData } from "../hooks/useAppViewData";
 import { useAdminActions } from "../hooks/useAdminActions";
 import { useAuthActions } from "./useAuthActions";
@@ -450,6 +454,48 @@ export function useAppController() {
     setNewPasswordAfterReset,
     setForgotPasswordEmail,
   });
+
+  useEffect(() => {
+    const redirect = cfConsumeGoogleAuthRedirect();
+    if (!redirect) return;
+
+    setShowAuthForm(true);
+    setAuthViewTab("login");
+    if (redirect.error) {
+      const message =
+        redirect.error === "account_not_registered"
+          ? "No Porabo account uses this Google email. Please register first."
+          : redirect.error === "oauth_config_missing"
+            ? "Google sign-in is not configured yet. Please contact Porabo support."
+            : "Google sign-in could not be completed. Please try again.";
+      setAuthError(message);
+      return;
+    }
+    if (!redirect.code) {
+      setAuthError("Google sign-in could not be completed. Please try again.");
+      return;
+    }
+
+    setAuthLoading(true);
+    cfCompleteGoogleLogin(redirect.code)
+      .then((result) => {
+        if (!result.success || !result.user) {
+          setAuthError(result.error || "Google sign-in failed. Please try again.");
+          return;
+        }
+        setCurrentUser(result.user);
+        setIsLocationVerified(true);
+        showToast(
+          `Welcome back, ${result.user.fullName}. Signed in as ${result.user.role === "TUTOR" ? "Teacher" : "Student"}.`,
+        );
+      })
+      .catch(() => {
+        setAuthError("Google sign-in failed. Please check your connection and try again.");
+      })
+      .finally(() => {
+        setAuthLoading(false);
+      });
+  }, []);
 
   const {
     handleSaveProfile,

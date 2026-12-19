@@ -4,6 +4,9 @@ export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
   ADMIN_JWT_SECRET: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  APP_ORIGIN?: string;
 }
 
 const corsHeaders = {
@@ -61,12 +64,23 @@ function b64uDec(s: string): string {
   return decodeURIComponent(escape(atob(o)));
 }
 
-async function signJwt(payload: any, secret: string): Promise<string> {
+function b64uBytes(buffer: ArrayBuffer): string {
+  return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+async function signJwt(
+  payload: any,
+  secret: string,
+  expiresInSeconds = 30 * 24 * 60 * 60,
+): Promise<string> {
   const h = b64uEnc(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const b = b64uEnc(JSON.stringify({
     ...payload,
     iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+    exp: Math.floor(Date.now() / 1000) + expiresInSeconds,
   }));
   const data = `${h}.${b}`;
   const key = await crypto.subtle.importKey(
@@ -111,7 +125,7 @@ async function getAuth(request: Request, env: Env): Promise<AuthContext> {
   const auth = request.headers.get('Authorization');
   if (auth?.startsWith('Bearer ')) {
     const p = await verifyJwt(auth.slice(7), env.JWT_SECRET);
-    if (p?.sub) user = { userId: p.sub, email: p.email, role: p.role };
+    if (p?.sub && !p.purpose) user = { userId: p.sub, email: p.email, role: p.role };
   }
   return { isAdmin, user };
 }
@@ -479,31 +493,203 @@ export default {
         return jsonResponse({ success: true, user, token });
       }
 
-      // ========== LOGIN ==========
-      if (path === '/api/auth/login' && method === 'POST') {
-        const body = await parseBody(request);
-        const email = String(body.email || '').trim().toLowerCase();
-        const password = String(body.password || '');
-        if (!email || !password) return errorResponse('Email and password required');
-        if (!(await rateLimit(env, ip, 10, 15 * 60 * 1000))) return errorResponse('Too many attempts. Try again in 15 minutes.', 429);
-
-        const row: any = await env.DB.prepare(
-          'SELECT id, email, password_hash, data, role FROM users WHERE email = ?'
-        ).bind(email).first();
-
-        if (!row) { await recordFail(env, ip); return errorResponse('Invalid email or password', 401); }
-        if (!row.password_hash || row.password_hash.startsWith('LEGACY:') || row.password_hash === 'RE_REGISTER_REQUIRED') {
-          return errorResponse('Account needs password reset. Contact support: +880 1642-695161', 403);
+      // ========== GOOGLE OAUTH ==========
+      if (path === '/api/auth/google/start' && method === 'GET') {
+        if (!env.APP_ORIGIN) {
+          return errorResponse('Google OAuth is not configured', 503);
         }
-        if (!(await verifyPassword(password, row.password_hash))) {
-          await recordFail(env, ip);
-          return errorResponse('Invalid email or password', 401);
+        if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+          const destination = new URL('/', new URL(env.APP_ORIGIN).origin);
+          destination.hash = new URLSearchParams({
+            google_error: 'oauth_config_missing',
+          }).toString();
+          return new Response(null, {
+            status: 302,
+            headers: { Location: destination.toString(), 'Cache-Control': 'no-store' },
+          });
+        }
+
+        let configuredOrigin: string;
+        let requestedOrigin: string;
+        try {
+          configuredOrigin = new URL(env.APP_ORIGIN).origin;
+          requestedOrigin = new URL(url.searchParams.get('origin') || '').origin;
+        } catch {
+          return errorResponse('Invalid application origin', 400);
+        }
+        if (requestedOrigin !== configuredOrigin) {
+          return errorResponse('Application origin is not allowed', 403);
+        }
+
+        const state = b64uBytes(crypto.getRandomValues(new Uint8Array(32)).buffer);
+        const verifier = b64uBytes(crypto.getRandomValues(new Uint8Array(32)).buffer);
+        const challenge = b64uBytes(
+          await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+        );
+        const redirectUri = `${url.origin}/api/auth/google/callback`;
+        const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+        googleUrl.search = new URLSearchParams({
+          client_id: env.GOOGLE_CLIENT_ID,
+          redirect_uri: redirectUri,
+          response_type: 'code',
+          scope: 'openid email profile',
+          state,
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+          prompt: 'select_account',
+        }).toString();
+
+        const cookieValue = b64uEnc(JSON.stringify({ state, verifier }));
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: googleUrl.toString(),
+            'Set-Cookie': `porabo_google_oauth=${cookieValue}; Max-Age=600; Path=/api/auth/google; HttpOnly; Secure; SameSite=Lax`,
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      if (path === '/api/auth/google/callback' && method === 'GET') {
+        const clearCookie =
+          'porabo_google_oauth=; Max-Age=0; Path=/api/auth/google; HttpOnly; Secure; SameSite=Lax';
+        const appOrigin = env.APP_ORIGIN ? new URL(env.APP_ORIGIN).origin : null;
+        const redirectWithResult = (key: string, value: string): Response => {
+          if (!appOrigin) return errorResponse('Google OAuth is not configured', 503);
+          const destination = new URL('/', appOrigin);
+          destination.hash = new URLSearchParams({ [key]: value }).toString();
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: destination.toString(),
+              'Set-Cookie': clearCookie,
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+            },
+          });
+        };
+
+        if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !appOrigin) {
+          return redirectWithResult('google_error', 'oauth_config_missing');
+        }
+        if (url.searchParams.has('error')) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+
+        const cookie = request.headers.get('Cookie') || '';
+        const cookieValue = cookie
+          .split(';')
+          .map((part) => part.trim())
+          .find((part) => part.startsWith('porabo_google_oauth='))
+          ?.slice('porabo_google_oauth='.length);
+        let oauthState: { state: string; verifier: string } | null = null;
+        try {
+          oauthState = cookieValue
+            ? JSON.parse(b64uDec(cookieValue)) as { state: string; verifier: string }
+            : null;
+        } catch {
+          oauthState = null;
+        }
+        const code = url.searchParams.get('code');
+        if (
+          !oauthState?.state ||
+          !oauthState.verifier ||
+          oauthState.state !== url.searchParams.get('state') ||
+          !code
+        ) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+
+        const redirectUri = `${url.origin}/api/auth/google/callback`;
+        const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            code,
+            client_id: env.GOOGLE_CLIENT_ID,
+            client_secret: env.GOOGLE_CLIENT_SECRET,
+            redirect_uri: redirectUri,
+            grant_type: 'authorization_code',
+            code_verifier: oauthState.verifier,
+          }),
+        });
+        if (!tokenResponse.ok) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+        const tokenData = await tokenResponse.json() as { access_token?: string };
+        if (!tokenData.access_token) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+
+        const profileResponse = await fetch(
+          'https://openidconnect.googleapis.com/v1/userinfo',
+          { headers: { Authorization: `Bearer ${tokenData.access_token}` } },
+        );
+        if (!profileResponse.ok) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+        const googleProfile = await profileResponse.json() as {
+          email?: string;
+          email_verified?: boolean;
+        };
+        if (!googleProfile.email || googleProfile.email_verified !== true) {
+          return redirectWithResult('google_error', 'google_signin_failed');
+        }
+
+        const email = googleProfile.email.trim().toLowerCase();
+        const row = await env.DB.prepare(
+          'SELECT id, email, role FROM users WHERE email = ?',
+        ).bind(email).first<{ id: string; email: string; role: string }>();
+        if (!row) {
+          return redirectWithResult('google_error', 'account_not_registered');
+        }
+
+        const googleLoginCode = await signJwt(
+          { sub: row.id, email: row.email, role: row.role, purpose: 'google_login' },
+          env.JWT_SECRET,
+          60,
+        );
+        return redirectWithResult('google_code', googleLoginCode);
+      }
+
+      if (path === '/api/auth/google/complete' && method === 'POST') {
+        const body = await parseBody(request);
+        const payload = await verifyJwt(String(body.code || ''), env.JWT_SECRET);
+        if (
+          !payload ||
+          payload.purpose !== 'google_login' ||
+          typeof payload.sub !== 'string' ||
+          typeof payload.email !== 'string'
+        ) {
+          return errorResponse('Google sign-in code is invalid or expired', 401);
+        }
+
+        const row = await env.DB.prepare(
+          'SELECT id, email, data, role FROM users WHERE id = ?',
+        ).bind(payload.sub).first<{
+          id: string;
+          email: string;
+          data: string;
+          role: string;
+        }>();
+        if (!row || row.email.toLowerCase() !== payload.email.toLowerCase()) {
+          return errorResponse('Google account is no longer available', 401);
         }
 
         const user = flattenUser(JSON.parse(row.data));
-        user.id = row.id; user.email = row.email; user.role = row.role;
-        const token = await signJwt({ sub: row.id, email: row.email, role: row.role }, env.JWT_SECRET);
+        user.id = row.id;
+        user.email = row.email;
+        user.role = row.role;
+        const token = await signJwt(
+          { sub: row.id, email: row.email, role: row.role },
+          env.JWT_SECRET,
+        );
         return jsonResponse({ success: true, user, token });
+      }
+
+      // ========== LOGIN ==========
+      if (path === '/api/auth/login' && method === 'POST') {
+        return errorResponse('Password sign-in is disabled. Continue with Google.', 410);
       }
 
       // ========== UPDATE PASSWORD ==========

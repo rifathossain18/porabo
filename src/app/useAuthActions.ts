@@ -1,7 +1,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { ANCHOR_LOCATION } from "../lib/mockData";
 import {
-  cfLogin,
+  cfStartGoogleLogin,
   cfLogout,
   cfRegister,
   cfRequestPasswordReset,
@@ -123,40 +123,14 @@ export function useAuthActions({
   setLoginPassword,
   setNewPasswordAfterReset,
 }: AuthActionsOptions) {
-  const handleLoginSubmit = async (event: FormEvent) => {
+  const handleLoginSubmit = (event: FormEvent) => {
     event.preventDefault();
     setAuthError(null);
-
-    const email = loginEmail.trim().toLowerCase();
-    if (!email || !email.includes("@")) {
-      setAuthError("Please enter a valid email address.");
-      return;
-    }
-    if (!loginPassword || loginPassword.length < 6) {
-      setAuthError("Password must be at least 6 characters.");
-      return;
-    }
-
-    setAuthLoading(true);
     try {
-      const result = await cfLogin(email, loginPassword);
-      if (result.success && result.user) {
-        setCurrentUser(result.user);
-        setIsLocationVerified(true);
-        setAuthLoading(false);
-        showToast(
-          `Welcome back, ${result.user.fullName}. Signed in as ${result.user.role === "TUTOR" ? "Teacher" : "Student"}.`,
-        );
-      } else {
-        setAuthLoading(false);
-        setAuthError(
-          result.error || "Invalid email or password. Please verify credentials.",
-        );
-      }
-    } catch {
-      setAuthLoading(false);
+      cfStartGoogleLogin();
+    } catch (error) {
       setAuthError(
-        "Sign in failed. Please check network connection and try again.",
+        error instanceof Error ? error.message : "Unable to start Google sign-in.",
       );
     }
   };

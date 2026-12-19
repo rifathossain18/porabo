@@ -57,6 +57,7 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Email</label>
           <input type="email" value={registerEmail} onChange={(event) => setRegisterEmail(event.target.value)} placeholder="your.email@example.com" required className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none" />
+          <p className="mt-1 text-[11px] text-slate-500">Use the same email as your Google account when signing in.</p>
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Phone (+880)</label>

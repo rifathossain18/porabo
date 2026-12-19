@@ -41,12 +41,44 @@ export async function cfRegister(params: {
   }
 }
 
-export async function cfLogin(
-  email: string, password: string
+export function cfStartGoogleLogin(): void {
+  if (!API_BASE) {
+    throw new Error("Google sign-in is not configured. Please contact Porabo support.");
+  }
+  const apiOrigin = new URL(API_BASE, window.location.origin);
+  const startUrl = new URL("/api/auth/google/start", apiOrigin);
+  startUrl.searchParams.set("origin", window.location.origin);
+  window.location.assign(startUrl.toString());
+}
+
+export function cfConsumeGoogleAuthRedirect(): {
+  code?: string;
+  error?: string;
+} | null {
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const code = params.get("google_code");
+  const error = params.get("google_error");
+  if (!code && !error) return null;
+
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}`,
+  );
+  return { code: code || undefined, error: error || undefined };
+}
+
+export async function cfCompleteGoogleLogin(
+  code: string,
 ): Promise<{ success: boolean; user?: User; token?: string; error?: string }> {
   try {
-    const res = await authFetch<{ user: User; token: string }>('/api/auth/login', { email, password });
-    if (!res.ok) return { success: false, error: res.data.error || 'Login failed' };
+    const res = await authFetch<{ user: User; token: string }>(
+      "/api/auth/google/complete",
+      { code },
+    );
+    if (!res.ok) {
+      return { success: false, error: res.data.error || "Google sign-in failed." };
+    }
     localStorage.setItem(TOKEN_KEY, res.data.token);
     localStorage.setItem(SESSION_USER_KEY, JSON.stringify(res.data.user));
     return { success: true, user: res.data.user, token: res.data.token };

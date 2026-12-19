@@ -129,7 +129,6 @@ import {
 import { cfD1, CLOUDFLARE_D1_SCHEMA, cloudflareKV } from "../../lib/cloudflareD1";
 import {
   cfRegister,
-  cfLogin,
   cfLogout,
   cfGetSession,
   cfRequestPasswordReset,

@@ -30,7 +30,7 @@ export const Logo: React.FC<{ sub: string; subClass: string; small?: boolean }> 
       }`}
     >
       <img
-        src="/assets/porabo_logo.webp"
+        src="/assets/porabo-p-mark.webp"
         alt="Porabo"
         width={40}
         height={40}

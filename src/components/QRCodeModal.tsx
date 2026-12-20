@@ -26,7 +26,7 @@ interface QRCodeModalProps {
 const CARD_WIDTH = 720;
 const CARD_HEIGHT = 1000;
 const PADDING = 60;
-const LOGO_SRC = '/assets/porabo_logo.webp';
+const LOGO_SRC = '/assets/porabo-p-mark.webp';
 
 // Helper: load an image into an HTMLImageElement
 const loadImage = (src: string, crossOrigin?: boolean): Promise<HTMLImageElement> => {

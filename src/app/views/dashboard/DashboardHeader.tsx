@@ -34,7 +34,7 @@ export function DashboardHeader() {
                   <div className="flex items-center gap-2.5 shrink-0">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-blue-700 bg-blue-600 p-1 sm:h-11 sm:w-11">
                       <img
-                        src="/assets/porabo_logo.webp"
+                        src="/assets/porabo-p-mark.webp"
                         alt="Porabo Logo"
                         width={36}
                         height={36}

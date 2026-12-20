@@ -6,7 +6,7 @@ const CARD_HEIGHT = 1440;
 const PAGE_MARGIN = 48;
 const CONTENT_MARGIN = 92;
 const CONTENT_WIDTH = CARD_WIDTH - CONTENT_MARGIN * 2;
-const LOGO_SRC = "/assets/porabo_logo.webp";
+const LOGO_SRC = "/assets/porabo-p-mark.webp";
 
 const COLORS = {
   background: "#F1F5F9",

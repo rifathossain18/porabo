@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Flag, MessageCircle, Send, X } from "lucide-react";
+import { ArrowLeft, Flag, MessageCircle, Send, X } from "lucide-react";
 import { cfD1 } from "../lib/cloudflareD1";
 import type { ChatConversation, ChatMessage, User } from "../lib/types";
 
@@ -52,7 +52,10 @@ export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatC
   }, [loadChats]);
 
   useEffect(() => {
-    if (!activeChat) return;
+    if (!activeChat) {
+      setMessages([]);
+      return;
+    }
     void loadMessages(activeChat);
     const intervalId = window.setInterval(() => void loadMessages(activeChat), 5000);
     return () => window.clearInterval(intervalId);
@@ -91,19 +94,19 @@ export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatC
     currentUser.role === "STUDENT" ? chat.tutorName : chat.studentName;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-sm sm:p-5">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:p-5">
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="chat-center-title"
-        className="flex h-[min(760px,94dvh)] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl"
+        className="flex h-dvh w-full max-w-5xl flex-col overflow-hidden border-slate-200 bg-white shadow-2xl sm:h-[min(760px,94dvh)] sm:rounded-3xl sm:border"
       >
         <header className="flex items-center justify-between border-b border-slate-200 bg-slate-950 px-4 py-3 text-white sm:px-6">
           <div className="flex items-center gap-3">
             <MessageCircle className="h-5 w-5 text-emerald-400" />
             <div>
               <h2 id="chat-center-title" className="font-bold">Interview messages</h2>
-              <p className="text-xs text-slate-300">Chats are automatically deleted after 30 days.</p>
+              <p className="hidden text-xs text-slate-300 sm:block">Chats are automatically deleted after 30 days.</p>
             </div>
           </div>
           <button type="button" onClick={onClose} aria-label="Close messages" className="rounded-xl p-2 hover:bg-white/10">
@@ -112,7 +115,9 @@ export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatC
         </header>
 
         <div className="grid min-h-0 flex-1 md:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className="max-h-40 overflow-y-auto border-b border-slate-200 bg-slate-50 md:max-h-none md:border-b-0 md:border-r">
+          <aside className={`min-h-0 overflow-y-auto border-slate-200 bg-slate-50 md:block md:border-r ${
+            activeChat ? "hidden" : "block"
+          }`}>
             {loadingChats ? (
               <p className="p-4 text-sm text-slate-500">Loading interviews...</p>
             ) : chats.length === 0 ? (
@@ -123,7 +128,11 @@ export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatC
               <button
                 type="button"
                 key={chat.id}
-                onClick={() => setActiveChat(chat)}
+                onClick={() => {
+                  setMessages([]);
+                  setError(null);
+                  setActiveChat(chat);
+                }}
                 className={`block w-full border-b border-slate-200 px-4 py-3 text-left transition-colors ${
                   activeChat?.id === chat.id ? "bg-emerald-50" : "hover:bg-white"
                 }`}
@@ -137,20 +146,30 @@ export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatC
             ))}
           </aside>
 
-          <div className="flex min-h-0 flex-col">
+          <div className={`min-h-0 flex-col ${activeChat ? "flex" : "hidden md:flex"}`}>
             {activeChat ? (
               <>
                 <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveChat(null)}
+                      aria-label="Back to conversations"
+                      className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 md:hidden"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                    <div className="min-w-0">
                     <p className="truncate text-sm font-bold text-slate-900">{otherName(activeChat)}</p>
                     <p className="truncate text-xs text-slate-500">{activeChat.postTitle} · interview chat</p>
+                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => void reportChat()}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 px-2 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:px-3"
                   >
-                    <Flag className="h-3.5 w-3.5" /> Report chat
+                    <Flag className="h-3.5 w-3.5" /><span className="hidden sm:inline">Report chat</span>
                   </button>
                 </div>
                 <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-4">
@@ -185,7 +204,7 @@ export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatC
                     );
                   })}
                 </div>
-                <form onSubmit={sendMessage} className="flex gap-2 border-t border-slate-200 bg-white p-3 sm:p-4">
+                <form onSubmit={sendMessage} className="flex gap-2 border-t border-slate-200 bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-4">
                   <textarea
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}

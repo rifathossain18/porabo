@@ -28,7 +28,7 @@ export function AuthenticationGateView() {
           <div className="flex items-center gap-2.5">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-blue-700 bg-blue-600 p-1">
             <img
-              src="/assets/porabo_logo.webp"
+              src="/assets/porabo-p-mark.webp"
               alt="Porabo Logo"
               width={36}
               height={36}
@@ -60,7 +60,7 @@ export function AuthenticationGateView() {
           <div className="text-center mb-6">
             <div className="mx-auto mb-2 flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-700 bg-blue-600 p-1.5 shadow-sm">
               <img
-                src="/assets/porabo_logo.webp"
+                src="/assets/porabo-p-mark.webp"
                 alt="Porabo Logo"
                 width={48}
                 height={48}

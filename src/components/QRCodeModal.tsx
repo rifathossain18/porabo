@@ -163,39 +163,11 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
     ctx.fillStyle = topLineGrad;
     ctx.fillRect(0, 0, CARD_WIDTH, 3);
 
-    // ----- 5. Logo circle + glow -----
+    // ----- 5. Logo -----
     const logoX = PADDING + 30;
     const logoY = 80;
-    const logoR = 28;
 
-    // Outer glow
-    const logoGlow = ctx.createRadialGradient(logoX, logoY, 0, logoX, logoY, 60);
-    logoGlow.addColorStop(0, 'rgba(56,189,248,0.5)');
-    logoGlow.addColorStop(1, 'rgba(56,189,248,0)');
-    ctx.fillStyle = logoGlow;
-    ctx.beginPath();
-    ctx.arc(logoX, logoY, 60, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Circular background badge
-    const logoBg = ctx.createLinearGradient(
-      logoX - logoR,
-      logoY - logoR,
-      logoX + logoR,
-      logoY + logoR
-    );
-    logoBg.addColorStop(0, '#1E3A8A');
-    logoBg.addColorStop(1, '#0369A1');
-    ctx.fillStyle = logoBg;
-    ctx.beginPath();
-    ctx.arc(logoX, logoY, logoR, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // ----- 5a. Draw actual Porabo logo inside the circle -----
+    // ----- 5a. Draw the logo without an extra background -----
     let logoImg: HTMLImageElement | null = null;
     try {
       logoImg = await loadImage(LOGO_SRC);
@@ -204,10 +176,8 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
     }
 
     if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
-      // Fit the logo inside the circle while preserving aspect ratio
-      const innerPad = 6;
-      const maxW = (logoR * 2) - innerPad * 2;
-      const maxH = (logoR * 2) - innerPad * 2;
+      const maxW = 56;
+      const maxH = 56;
       const aspect = logoImg.width / logoImg.height;
 
       let drawW: number;
@@ -220,12 +190,6 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
         drawW = maxH * aspect;
       }
 
-      ctx.save();
-      // Circular clip so nothing leaks outside the badge
-      ctx.beginPath();
-      ctx.arc(logoX, logoY, logoR - 2, 0, Math.PI * 2);
-      ctx.clip();
-
       ctx.drawImage(
         logoImg,
         logoX - drawW / 2,
@@ -233,7 +197,6 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
         drawW,
         drawH
       );
-      ctx.restore();
     } else {
       // Fallback: draw "P" letter
       ctx.fillStyle = '#FFFFFF';

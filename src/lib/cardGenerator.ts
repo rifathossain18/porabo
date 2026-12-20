@@ -182,22 +182,16 @@ async function drawBrandHeader(
   context.arc(820, 210, 105, 0, Math.PI * 2);
   context.fill();
 
-  roundedRect(context, PAGE_MARGIN, 42, 94, 94, 27);
-  context.fillStyle = "#0F172A";
-  context.fill();
-  context.strokeStyle = "rgba(255,255,255,0.9)";
-  context.lineWidth = 3;
-  context.stroke();
   try {
     const logo = await loadImage(LOGO_SRC);
-    const size = 78;
+    const size = 94;
     const scale = Math.min(size / logo.width, size / logo.height);
     const width = logo.width * scale;
     const height = logo.height * scale;
     context.drawImage(
       logo,
-      PAGE_MARGIN + (94 - width) / 2,
-      42 + (94 - height) / 2,
+      PAGE_MARGIN + (size - width) / 2,
+      42 + (size - height) / 2,
       width,
       height,
     );

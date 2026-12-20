@@ -32,18 +32,16 @@ export function DashboardHeader() {
                 <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
                   {/* Logo & Brand */}
                   <div className="flex items-center gap-2.5 shrink-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-blue-700 bg-blue-600 p-1 sm:h-11 sm:w-11">
-                      <img
-                        src="/assets/porabo-p-mark.webp"
-                        alt="Porabo Logo"
-                        width={36}
-                        height={36}
-                        decoding="async"
-                        className="h-8 w-8 object-contain drop-shadow-[0_0_1px_rgba(255,255,255,0.9)] sm:h-9 sm:w-9"
-                      />
-                    </div>
+                    <img
+                      src="/assets/porabo-p-mark.webp"
+                      alt="Porabo Logo"
+                      width={44}
+                      height={44}
+                      decoding="async"
+                      className="h-10 w-10 shrink-0 object-contain sm:h-11 sm:w-11"
+                    />
                     <div>
-                      <span className="font-extrabold text-base sm:text-lg text-white tracking-tight">
+                      <span className="font-extrabold text-base sm:text-lg text-slate-900 tracking-tight">
                         Porabo
                       </span>
                       <span className="hidden lg:inline-block ml-2 text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">

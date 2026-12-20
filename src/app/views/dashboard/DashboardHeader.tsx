@@ -1,10 +1,13 @@
-import { Phone, Search, LogOut, X, Eye, User as UserIcon, Bell, MoreVertical } from "lucide-react";
+import { Phone, Search, LogOut, X, Eye, User as UserIcon, Bell, MoreVertical, MessageCircle } from "lucide-react";
+import { useState } from "react";
 import { Area } from "recharts";
 import { User } from "../../../lib/types";
 import { NotificationPanel } from "../../../components/NotificationPanel";
 import { useAppContext } from "../../AppContext";
+import { ChatCenter } from "../../../components/ChatCenter";
 
 export function DashboardHeader() {
+  const [isChatCenterOpen, setIsChatCenterOpen] = useState(false);
   const {
     globalSearchQuery,
     setGlobalSearchQuery,
@@ -78,6 +81,15 @@ export function DashboardHeader() {
         
                   {/* User Status, Notifications, Role Badge & Actions */}
                   <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsChatCenterOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+                      title="Open interview messages"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span className="hidden sm:inline">Messages</span>
+                    </button>
                     {/* Notification Bell Button & Dropdown Panel */}
                     <div className="relative">
                       <button
@@ -201,6 +213,9 @@ export function DashboardHeader() {
                   </div>
                 </div>
               </header>
+              {isChatCenterOpen && (
+                <ChatCenter currentUser={currentUser} onClose={() => setIsChatCenterOpen(false)} />
+              )}
     </>
   );
 }

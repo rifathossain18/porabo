@@ -127,10 +127,71 @@ async function getAuth(request: Request, env: Env): Promise<AuthContext> {
   if (auth?.startsWith('Bearer ')) {
     const p = await verifyJwt(auth.slice(7), env.JWT_SECRET);
     if (p?.sub && p.authProvider === 'google' && !p.purpose) {
-      user = { userId: p.sub, email: p.email, role: p.role };
+      const account = await env.DB.prepare(
+        'SELECT bannedAt FROM users WHERE id = ?',
+      ).bind(p.sub).first<{ bannedAt: string | null }>();
+      if (account && !account.bannedAt) {
+        user = { userId: p.sub, email: p.email, role: p.role };
+      }
     }
   }
   return { isAdmin, user };
+}
+
+async function purgeExpiredChats(env: Env): Promise<void> {
+  const now = new Date().toISOString();
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM chat_messages WHERE expiresAt <= ?').bind(now),
+    env.DB.prepare(
+      'DELETE FROM chat_conversations WHERE lastMessageAt <= ?',
+    ).bind(cutoff),
+  ]);
+}
+
+interface ChatConversationRow {
+  id: string;
+  applicationId: string;
+  postId: string;
+  studentId: string;
+  tutorId: string;
+  createdAt: string;
+  lastMessageAt: string;
+  postData: string | null;
+  studentData: string | null;
+  tutorData: string | null;
+}
+
+function formatChatConversation(row: ChatConversationRow) {
+  const postData = row.postData ? JSON.parse(row.postData) : {};
+  const studentData = row.studentData ? JSON.parse(row.studentData) : {};
+  const tutorData = row.tutorData ? JSON.parse(row.tutorData) : {};
+  return {
+    id: row.id,
+    applicationId: row.applicationId,
+    postId: row.postId,
+    postTitle: postData.title || 'Tuition interview',
+    studentId: row.studentId,
+    studentName: studentData.fullName || 'Guardian',
+    tutorId: row.tutorId,
+    tutorName: tutorData.fullName || 'Teacher',
+    createdAt: row.createdAt,
+    lastMessageAt: row.lastMessageAt,
+  };
+}
+
+async function getChatConversation(
+  env: Env,
+  conversationId: string,
+): Promise<ChatConversationRow | null> {
+  return env.DB.prepare(
+    `SELECT c.*, p.data AS postData, s.data AS studentData, t.data AS tutorData
+     FROM chat_conversations c
+     LEFT JOIN tuition_posts p ON p.id = c.postId
+     LEFT JOIN users s ON s.id = c.studentId
+     LEFT JOIN users t ON t.id = c.tutorId
+     WHERE c.id = ?`,
+  ).bind(conversationId).first<ChatConversationRow>();
 }
 
 async function rateLimit(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
@@ -606,6 +667,14 @@ async function autoCleanupOldPosts(env: Env, force = false): Promise<{ deleted: 
 }
 
 export default {
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    context: ExecutionContext,
+  ): Promise<void> {
+    context.waitUntil(purgeExpiredChats(env));
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
     const url = new URL(request.url);
@@ -618,6 +687,7 @@ export default {
         autoMigrateUsers(env).catch(() => {});
         autoMigrateAcceptedApps(env).catch(() => {});
         autoCleanupOldPosts(env).catch(() => {});
+        purgeExpiredChats(env).catch((error) => console.error('[chat-cleanup] Failed:', error));
         return jsonResponse({ status: 'ok', time: new Date().toISOString() });
       }
 
@@ -990,14 +1060,16 @@ export default {
         }
 
         const row = await env.DB.prepare(
-          'SELECT id, email, role, data FROM users WHERE email = ?',
+          'SELECT id, email, role, data, bannedAt FROM users WHERE email = ?',
         ).bind(email).first<{
           id: string;
           email: string;
           role: string;
           data: string;
+          bannedAt: string | null;
         }>();
         if (!row) return createRegistrationRedirect();
+        if (row.bannedAt) return redirectWithResult('google_error', 'account_banned');
         const userData = JSON.parse(row.data);
         if (userData.googleSubject && userData.googleSubject !== googleProfile.sub) {
           return redirectWithResult('google_error', 'google_signin_failed');
@@ -1042,16 +1114,18 @@ export default {
         }
 
         const row = await env.DB.prepare(
-          'SELECT id, email, data, role FROM users WHERE id = ?',
+          'SELECT id, email, data, role, bannedAt FROM users WHERE id = ?',
         ).bind(payload.sub).first<{
           id: string;
           email: string;
           data: string;
           role: string;
+          bannedAt: string | null;
         }>();
         if (!row || row.email.toLowerCase() !== payload.email.toLowerCase()) {
           return errorResponse('Google account is no longer available', 401);
         }
+        if (row.bannedAt) return errorResponse('This account has been banned', 403);
 
         const userData = JSON.parse(row.data);
         if (userData.googleSubject && userData.googleSubject !== payload.googleSub) {
@@ -1347,16 +1421,25 @@ export default {
 
       if (path === '/api/users' && method === 'GET') {
         const ctx = await getAuth(request, env);
-        const result = await env.DB.prepare('SELECT data FROM users ORDER BY createdAt DESC').all();
+        const result = await env.DB.prepare(
+          'SELECT id, data, bannedAt, banReason FROM users ORDER BY createdAt DESC',
+        ).all<{ id: string; data: string; bannedAt: string | null; banReason: string | null }>();
         const users = (result.results || [])
-          .map((r: any) => {
+          .map((r) => {
             try {
               const user = flattenUser(JSON.parse(r.data));
+              user.id = r.id;
+              delete user.isBanned;
+              delete user.banReason;
+              user.isBanned = Boolean(r.bannedAt);
+              if (r.banReason) user.banReason = r.banReason;
               if (
                 !ctx.isAdmin && ctx.user?.userId !== user.id
               ) {
                 delete user.guardianName;
                 delete user.guardianPhone;
+                delete user.isBanned;
+                delete user.banReason;
                 if (user.role === 'STUDENT') delete user.institution;
               }
               return user;
@@ -1548,10 +1631,18 @@ export default {
         } = rawUser;
         const user: any = { ...rest, ...(teacherDetails && typeof teacherDetails === 'object' ? teacherDetails : {}) };
         delete user.teacherDetails;
+        delete user.isBanned;
+        delete user.banReason;
         stripInlineVerificationImages(user);
 
         const now = new Date().toISOString();
         const existing = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(user.id).first();
+        const existingBan = await env.DB.prepare(
+          'SELECT bannedAt, banReason FROM users WHERE id = ?',
+        ).bind(user.id).first<{ bannedAt: string | null; banReason: string | null }>();
+        if (existingBan?.bannedAt && !ctx.isAdmin) {
+          return errorResponse('This account is banned', 403);
+        }
         const profilePictureData = isImageDataUrl(rawUser.profilePicture)
           ? rawUser.profilePicture
           : null;
@@ -1608,6 +1699,25 @@ export default {
         return jsonResponse({ success: true });
       }
 
+      const banUserMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/ban$/);
+      if (banUserMatch && method === 'POST') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
+        const userId = decodeURIComponent(banUserMatch[1]);
+        const body = await parseBody(request);
+        const target = await env.DB.prepare(
+          'SELECT id FROM users WHERE id = ?',
+        ).bind(userId).first();
+        if (!target) return errorResponse('User not found', 404);
+        const banned = body.banned === true;
+        const reason = String(body.reason || '').trim().slice(0, 500);
+        const bannedAt = banned ? new Date().toISOString() : null;
+        await env.DB.prepare(
+          'UPDATE users SET bannedAt = ?, banReason = ?, updatedAt = ? WHERE id = ?',
+        ).bind(bannedAt, banned ? reason : null, new Date().toISOString(), userId).run();
+        return jsonResponse({ success: true, isBanned: banned, banReason: banned ? reason : null });
+      }
+
       // ========== POSTS ==========
       if (path === '/api/posts' && method === 'GET') {
         // 🆕 Fire-and-forget cleanup
@@ -1658,11 +1768,43 @@ export default {
         const app = await parseBody(request);
         if (!app.id || !app.postId || !app.tutorId) return errorResponse('Missing fields');
 
-        // Permission: admin OR tutor (own app) OR student (owns the post)
+        const existingApplication = await env.DB.prepare(
+          'SELECT postId, tutorId FROM tuition_applications WHERE id = ?',
+        ).bind(app.id).first<{ postId: string; tutorId: string }>();
+        let newApplicationStudentId: string | null = null;
+
+        // New applications must be created by the applying tutor; only existing applications
+        // can be updated by the guardian who owns their post.
         let hasPermission = ctx.isAdmin;
         if (!hasPermission && ctx.user) {
-          if (ctx.user.userId === app.tutorId) hasPermission = true;
-          if (!hasPermission) {
+          if (!existingApplication) {
+            if (
+              ctx.user.role === 'TUTOR' &&
+              ctx.user.userId === app.tutorId &&
+              (!app.status || app.status === 'PENDING')
+            ) {
+              const post = await env.DB.prepare(
+                'SELECT studentId FROM tuition_posts WHERE id = ?',
+              ).bind(app.postId).first<{ studentId: string }>();
+              if (post) {
+                newApplicationStudentId = post.studentId;
+                hasPermission = true;
+              }
+            }
+          } else if (
+            existingApplication.postId === app.postId &&
+            existingApplication.tutorId === app.tutorId &&
+            ctx.user.role === 'TUTOR' &&
+            ctx.user.userId === app.tutorId
+          ) {
+            hasPermission = true;
+          }
+          if (
+            !hasPermission &&
+            existingApplication &&
+            existingApplication.postId === app.postId &&
+            existingApplication.tutorId === app.tutorId
+          ) {
             const post: any = await env.DB.prepare('SELECT studentId FROM tuition_posts WHERE id = ?').bind(app.postId).first();
             if (post && post.studentId === ctx.user.userId) hasPermission = true;
           }
@@ -1675,12 +1817,38 @@ export default {
         if (!hasPermission) return errorResponse('Forbidden: You do not own this application or post', 403);
 
         const now = new Date().toISOString();
-        await env.DB.prepare(
+        const statements = [
+          env.DB.prepare(
           `INSERT INTO tuition_applications (id, postId, tutorId, data, status, createdAt, updatedAt)
            VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET data=excluded.data, status=excluded.status, updatedAt=excluded.updatedAt`
-        ).bind(app.id, app.postId, app.tutorId, JSON.stringify(app),
-          app.status || 'PENDING', app.createdAt || now, now).run();
+          ).bind(app.id, app.postId, app.tutorId, JSON.stringify(app),
+            app.status || 'PENDING', app.createdAt || now, now),
+        ];
+        if (
+          !existingApplication &&
+          !ctx.isAdmin &&
+          ctx.user?.role === 'TUTOR' &&
+          (!app.status || app.status === 'PENDING') &&
+          newApplicationStudentId
+        ) {
+          statements.push(
+            env.DB.prepare(
+              `INSERT INTO chat_conversations
+               (id, applicationId, postId, studentId, tutorId, createdAt, lastMessageAt)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            ).bind(
+              `chat_${app.id}`,
+              app.id,
+              app.postId,
+              newApplicationStudentId,
+              app.tutorId,
+              now,
+              now,
+            ),
+          );
+        }
+        await env.DB.batch(statements);
         return jsonResponse({ success: true, application: app });
       }
 
@@ -1693,6 +1861,221 @@ export default {
           if (a && a.tutorId !== ctx.user!.userId) return errorResponse('Forbidden', 403);
         }
         await env.DB.prepare('DELETE FROM tuition_applications WHERE id = ?').bind(id).run();
+        return jsonResponse({ success: true });
+      }
+
+      if (path === '/api/chats' && method === 'GET') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.user) return errorResponse('Google sign-in required', 401);
+        const rows = await env.DB.prepare(
+          `SELECT c.*, p.data AS postData, s.data AS studentData, t.data AS tutorData
+           FROM chat_conversations c
+           LEFT JOIN tuition_posts p ON p.id = c.postId
+           LEFT JOIN users s ON s.id = c.studentId
+           LEFT JOIN users t ON t.id = c.tutorId
+           WHERE (c.studentId = ? OR c.tutorId = ?)
+             AND c.lastMessageAt > ?
+           ORDER BY c.lastMessageAt DESC`,
+        ).bind(
+          ctx.user.userId,
+          ctx.user.userId,
+          new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+        ).all<ChatConversationRow>();
+        return jsonResponse((rows.results || []).map(formatChatConversation));
+      }
+
+      const chatMessagesMatch = path.match(/^\/api\/chats\/([^/]+)\/messages$/);
+      if (chatMessagesMatch) {
+        const ctx = await getAuth(request, env);
+        if (!ctx.user) return errorResponse('Google sign-in required', 401);
+        const conversationId = decodeURIComponent(chatMessagesMatch[1]);
+        const conversation = await getChatConversation(env, conversationId);
+        if (
+          !conversation ||
+          (ctx.user.userId !== conversation.studentId &&
+            ctx.user.userId !== conversation.tutorId)
+        ) {
+          return errorResponse('Chat not found', 404);
+        }
+        if (method === 'GET') {
+          const messages = await env.DB.prepare(
+            `SELECT id, conversationId, senderId, body, createdAt, expiresAt
+             FROM chat_messages WHERE conversationId = ? AND expiresAt > ?
+             ORDER BY createdAt`,
+          ).bind(conversationId, new Date().toISOString()).all();
+          return jsonResponse({ messages: messages.results || [] });
+        }
+        if (method === 'POST') {
+          const application = await env.DB.prepare(
+            'SELECT status FROM tuition_applications WHERE id = ?',
+          ).bind(conversation.applicationId).first<{ status: string }>();
+          if (!application || !['PENDING', 'ACCEPTED'].includes(application.status)) {
+            return errorResponse('This interview chat is closed', 403);
+          }
+          const body = await parseBody(request);
+          const messageBody = String(body.body || '').trim();
+          if (!messageBody || messageBody.length > 2000) {
+            return errorResponse('Message must be between 1 and 2000 characters');
+          }
+          const createdAt = new Date().toISOString();
+          const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+          const message = {
+            id: `msg_${crypto.randomUUID()}`,
+            conversationId,
+            senderId: ctx.user.userId,
+            body: messageBody,
+            createdAt,
+            expiresAt,
+          };
+          await env.DB.batch([
+            env.DB.prepare(
+              `INSERT INTO chat_messages (id, conversationId, senderId, body, createdAt, expiresAt)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+            ).bind(
+              message.id,
+              message.conversationId,
+              message.senderId,
+              message.body,
+              message.createdAt,
+              message.expiresAt,
+            ),
+            env.DB.prepare(
+              'UPDATE chat_conversations SET lastMessageAt = ? WHERE id = ?',
+            ).bind(createdAt, conversationId),
+          ]);
+          return jsonResponse({ message }, 201);
+        }
+        return errorResponse('Method not allowed', 405);
+      }
+
+      const chatReportMatch = path.match(/^\/api\/chats\/([^/]+)\/reports$/);
+      if (chatReportMatch && method === 'POST') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.user) return errorResponse('Google sign-in required', 401);
+        const conversationId = decodeURIComponent(chatReportMatch[1]);
+        const conversation = await getChatConversation(env, conversationId);
+        if (
+          !conversation ||
+          (ctx.user.userId !== conversation.studentId &&
+            ctx.user.userId !== conversation.tutorId)
+        ) {
+          return errorResponse('Chat not found', 404);
+        }
+        const body = await parseBody(request);
+        const reason = String(body.reason || '').trim();
+        if (!reason || reason.length > 1000) {
+          return errorResponse('Please provide a report reason (maximum 1000 characters)');
+        }
+        const reportedUserId = ctx.user.userId === conversation.studentId
+          ? conversation.tutorId
+          : conversation.studentId;
+        const messageId = typeof body.messageId === 'string'
+          ? body.messageId.slice(0, 200)
+          : null;
+        if (messageId) {
+          const message = await env.DB.prepare(
+            'SELECT senderId FROM chat_messages WHERE id = ? AND conversationId = ?',
+          ).bind(messageId, conversationId).first<{ senderId: string }>();
+          if (!message || message.senderId !== reportedUserId) {
+            return errorResponse('Only the other participant’s messages can be reported', 400);
+          }
+        }
+        await env.DB.prepare(
+          `INSERT INTO chat_reports
+           (id, conversationId, reporterId, reportedUserId, reportedMessageId, reason, status, createdAt)
+           VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?)`,
+        ).bind(
+          `report_${crypto.randomUUID()}`,
+          conversationId,
+          ctx.user.userId,
+          reportedUserId,
+          messageId,
+          reason,
+          new Date().toISOString(),
+        ).run();
+        return jsonResponse({ success: true }, 201);
+      }
+
+      if (path === '/api/admin/chats' && method === 'GET') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
+        const rows = await env.DB.prepare(
+          `SELECT c.*, p.data AS postData, s.data AS studentData, t.data AS tutorData
+           FROM chat_conversations c
+           LEFT JOIN tuition_posts p ON p.id = c.postId
+           LEFT JOIN users s ON s.id = c.studentId
+           LEFT JOIN users t ON t.id = c.tutorId
+           WHERE c.lastMessageAt > ?
+           ORDER BY c.lastMessageAt DESC`,
+        ).bind(
+          new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+        ).all<ChatConversationRow>();
+        return jsonResponse((rows.results || []).map(formatChatConversation));
+      }
+
+      const adminChatMessagesMatch = path.match(/^\/api\/admin\/chats\/([^/]+)\/messages$/);
+      if (adminChatMessagesMatch && method === 'GET') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
+        const conversationId = decodeURIComponent(adminChatMessagesMatch[1]);
+        const messages = await env.DB.prepare(
+          `SELECT id, conversationId, senderId, body, createdAt, expiresAt
+           FROM chat_messages WHERE conversationId = ? AND expiresAt > ?
+           ORDER BY createdAt`,
+        ).bind(conversationId, new Date().toISOString()).all();
+        return jsonResponse({ messages: messages.results || [] });
+      }
+
+      if (path === '/api/admin/chat-reports' && method === 'GET') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
+        const reports = await env.DB.prepare(
+          `SELECT r.*, reporter.data AS reporterData, reported.data AS reportedData
+           FROM chat_reports r
+           LEFT JOIN users reporter ON reporter.id = r.reporterId
+           LEFT JOIN users reported ON reported.id = r.reportedUserId
+           ORDER BY CASE r.status WHEN 'OPEN' THEN 0 ELSE 1 END, r.createdAt DESC`,
+        ).all<{
+          id: string;
+          conversationId: string;
+          reporterId: string;
+          reportedUserId: string;
+          reportedMessageId: string | null;
+          reason: string;
+          status: 'OPEN' | 'REVIEWED';
+          createdAt: string;
+          reporterData: string | null;
+          reportedData: string | null;
+        }>();
+        return jsonResponse((reports.results || []).map((report) => ({
+          id: report.id,
+          conversationId: report.conversationId,
+          reporterId: report.reporterId,
+          reporterName: report.reporterData
+            ? JSON.parse(report.reporterData).fullName || 'User'
+            : 'Deleted user',
+          reportedUserId: report.reportedUserId,
+          reportedUserName: report.reportedData
+            ? JSON.parse(report.reportedData).fullName || 'User'
+            : 'Deleted user',
+          reportedMessageId: report.reportedMessageId || undefined,
+          reason: report.reason,
+          status: report.status,
+          createdAt: report.createdAt,
+        })));
+      }
+
+      const chatReportStatusMatch = path.match(/^\/api\/admin\/chat-reports\/([^/]+)$/);
+      if (chatReportStatusMatch && method === 'PUT') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.isAdmin) return errorResponse('Admin token required', 401);
+        const body = await parseBody(request);
+        if (!['OPEN', 'REVIEWED'].includes(body.status)) {
+          return errorResponse('Invalid report status');
+        }
+        await env.DB.prepare(
+          'UPDATE chat_reports SET status = ? WHERE id = ?',
+        ).bind(body.status, decodeURIComponent(chatReportStatusMatch[1])).run();
         return jsonResponse({ success: true });
       }
 

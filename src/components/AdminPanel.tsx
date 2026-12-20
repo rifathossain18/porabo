@@ -54,6 +54,7 @@ import {
   AdminTeachersSection,
 } from "./admin/AdminUserSections";
 import { AdminSystemSection } from "./admin/AdminSystemSection";
+import { AdminChatModeration } from "./admin/AdminChatModeration";
 import { useAdminExports } from "./admin/useAdminExports";
 
 interface AdminPanelProps {
@@ -117,6 +118,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     | "teachers"
     | "students"
     | "posts"
+    | "messages"
     | "export"
     | "cloudflare"
     | "settings"
@@ -518,6 +520,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               { id: "teachers", label: "Teachers", icon: GraduationCap },
               { id: "students", label: "Students", icon: Users },
               { id: "posts", label: "Posts", icon: BookOpen },
+              { id: "messages", label: "Chat safety", icon: Shield },
               { id: "export", label: "Export", icon: Download },
               { id: "cloudflare", label: "D1/KV", icon: Database },
               { id: "settings", label: "Settings", icon: KeyRound },
@@ -825,6 +828,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           onRequestDelete={(post) => setItemToDelete({ type: "post", id: post.id, name: post.title })}
           onExport={handleExportTuitionPosts}
         />
+        <AdminChatModeration isActive={activeTab === "messages"} users={allUsers} />
         {/* EXPORT */}
         {activeTab === "export" && (
           <div className="space-y-4">

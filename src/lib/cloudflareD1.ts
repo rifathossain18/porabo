@@ -2,7 +2,7 @@
  * Cloudflare D1 API Client
  */
 
-import { User, TuitionPost, TuitionApplication, VerificationDocumentSet, TeacherVerificationResubmission } from './types';
+import { User, TuitionPost, TuitionApplication, VerificationDocumentSet, TeacherVerificationResubmission, ChatConversation, ChatMessage, ChatReport } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string) || '';
 const IS_API_ENABLED = Boolean(API_BASE);
@@ -289,6 +289,55 @@ class CloudflareD1Service {
   async deleteApplication(id: string): Promise<void> {
     try { await this.apiFetch(`/api/applications/${id}`, { method: 'DELETE' }); }
     catch (err) { console.error('[Porabo D1] deleteApplication failed:', err); }
+  }
+
+  async getChats(): Promise<ChatConversation[]> {
+    return this.apiFetch<ChatConversation[]>('/api/chats');
+  }
+
+  async getChatMessages(conversationId: string, admin = false): Promise<ChatMessage[]> {
+    const basePath = admin ? '/api/admin/chats' : '/api/chats';
+    const result = await this.apiFetch<{ messages: ChatMessage[] }>(
+      `${basePath}/${encodeURIComponent(conversationId)}/messages`,
+    );
+    return result.messages;
+  }
+
+  async sendChatMessage(conversationId: string, body: string): Promise<ChatMessage> {
+    const result = await this.apiFetch<{ message: ChatMessage }>(
+      `/api/chats/${encodeURIComponent(conversationId)}/messages`,
+      { method: 'POST', body: JSON.stringify({ body }) },
+    );
+    return result.message;
+  }
+
+  async reportChat(conversationId: string, reason: string, messageId?: string): Promise<void> {
+    await this.apiFetch(`/api/chats/${encodeURIComponent(conversationId)}/reports`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, messageId }),
+    });
+  }
+
+  async getAdminChats(): Promise<ChatConversation[]> {
+    return this.apiFetch<ChatConversation[]>('/api/admin/chats');
+  }
+
+  async getChatReports(): Promise<ChatReport[]> {
+    return this.apiFetch<ChatReport[]>('/api/admin/chat-reports');
+  }
+
+  async updateChatReport(reportId: string, status: 'OPEN' | 'REVIEWED'): Promise<void> {
+    await this.apiFetch(`/api/admin/chat-reports/${encodeURIComponent(reportId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  async setUserBanned(userId: string, banned: boolean, reason = ''): Promise<void> {
+    await this.apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/ban`, {
+      method: 'POST',
+      body: JSON.stringify({ banned, reason }),
+    });
   }
 
   // ============ QUIZZES & EXAMS ============

@@ -2,6 +2,8 @@ name = "porabo-api-v2"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
 
+[triggers]
+crons = ["0 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

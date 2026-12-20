@@ -142,6 +142,43 @@ export interface User {
   teachingPhilosophy?: string;
   hourlyOrMonthlyRate?: number;
   isVerified?: boolean;
+  isBanned?: boolean;
+  banReason?: string;
+}
+
+export interface ChatConversation {
+  id: string;
+  applicationId: string;
+  postId: string;
+  postTitle: string;
+  studentId: string;
+  studentName: string;
+  tutorId: string;
+  tutorName: string;
+  createdAt: string;
+  lastMessageAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  body: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface ChatReport {
+  id: string;
+  conversationId: string;
+  reporterId: string;
+  reporterName: string;
+  reportedUserId: string;
+  reportedUserName: string;
+  reportedMessageId?: string;
+  reason: string;
+  status: "OPEN" | "REVIEWED";
+  createdAt: string;
 }
 
 export interface TuitionPost {

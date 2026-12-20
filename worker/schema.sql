@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   data TEXT NOT NULL,
   role TEXT NOT NULL CHECK(role IN ('STUDENT', 'TUTOR')),
+  bannedAt TEXT,
+  banReason TEXT,
   createdAt TEXT NOT NULL,
   updatedAt TEXT NOT NULL
 );
@@ -75,6 +77,43 @@ CREATE TABLE IF NOT EXISTS tuition_applications (
 );
 CREATE INDEX IF NOT EXISTS idx_apps_postId ON tuition_applications(postId);
 CREATE INDEX IF NOT EXISTS idx_apps_tutorId ON tuition_applications(tutorId);
+
+CREATE TABLE IF NOT EXISTS chat_conversations (
+  id TEXT PRIMARY KEY,
+  applicationId TEXT NOT NULL UNIQUE,
+  postId TEXT NOT NULL,
+  studentId TEXT NOT NULL,
+  tutorId TEXT NOT NULL,
+  createdAt TEXT NOT NULL,
+  lastMessageAt TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_studentId ON chat_conversations(studentId);
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_tutorId ON chat_conversations(tutorId);
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_expiry ON chat_conversations(lastMessageAt);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY,
+  conversationId TEXT NOT NULL,
+  senderId TEXT NOT NULL,
+  body TEXT NOT NULL,
+  createdAt TEXT NOT NULL,
+  expiresAt TEXT NOT NULL,
+  FOREIGN KEY(conversationId) REFERENCES chat_conversations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conversationId ON chat_messages(conversationId, createdAt);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_expiry ON chat_messages(expiresAt);
+
+CREATE TABLE IF NOT EXISTS chat_reports (
+  id TEXT PRIMARY KEY,
+  conversationId TEXT NOT NULL,
+  reporterId TEXT NOT NULL,
+  reportedUserId TEXT NOT NULL,
+  reportedMessageId TEXT,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK(status IN ('OPEN', 'REVIEWED')),
+  createdAt TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_reports_status ON chat_reports(status, createdAt);
 
 CREATE TABLE IF NOT EXISTS admin_settings (
   key TEXT PRIMARY KEY,

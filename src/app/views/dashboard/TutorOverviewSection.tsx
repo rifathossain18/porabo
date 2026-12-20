@@ -1,13 +1,13 @@
-import { useMemo } from "react";
-import { AlertTriangle, MapPin, CheckCircle2, Unlock, Phone, MessageSquare, Send, BookOpen, Clock, TrendingUp, Eye, Activity, LayoutGrid, Radio, RefreshCw } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertTriangle, MapPin, CheckCircle2, Unlock, Phone, MessageSquare, Send, Clock, TrendingUp, Eye, Activity, LayoutGrid, Radio, RefreshCw, MessageCircle } from "lucide-react";
 import { DistrictRadarView } from "../../../components/DistrictRadarView";
+import { ChatCenter } from "../../../components/ChatCenter";
 import { EmptyApplicationsIllustration } from "../../../components/EmptyStateIllustrations";
 import { useAppContext } from "../../AppContext";
 
 export function TutorOverviewSection() {
+  const [chatApplicationId, setChatApplicationId] = useState<string | null>(null);
   const {
-    allQuizzes,
-    setIsQuizDashboardOpen,
     teacherViewMode,
     setTeacherViewMode,
     currentUser,
@@ -27,6 +27,13 @@ export function TutorOverviewSection() {
   if (!currentUser || currentUser.role !== "TUTOR") return null;
   return (
     <>
+      {chatApplicationId && (
+        <ChatCenter
+          currentUser={currentUser}
+          initialApplicationId={chatApplicationId}
+          onClose={() => setChatApplicationId(null)}
+        />
+      )}
       {currentUser.verificationStatus === "REJECTED" ? (
         <div
           role="alert"
@@ -123,21 +130,6 @@ export function TutorOverviewSection() {
                       <div className="flex items-center gap-2 self-end sm:self-center">
                         <button
                           type="button"
-                          onClick={() => setIsQuizDashboardOpen(true)}
-                          className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white border border-blue-500/30 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-md shadow-blue-600/20"
-                        >
-                          <BookOpen className="w-3.5 h-3.5" />
-                          <span>
-                            My Quizzes (
-                            {
-                              allQuizzes.filter((q) => q.teacherId === currentUser.id)
-                                .length
-                            }
-                            )
-                          </span>
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => handleOpenTeacherProfile(currentUser.id)}
                           className="px-3.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-700 border border-blue-500/30 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5"
                         >
@@ -229,6 +221,16 @@ export function TutorOverviewSection() {
                                       </span>
                                     </span>
                                   </div>
+                                  {(app.status === "PENDING" || isAccepted) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setChatApplicationId(app.id)}
+                                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+                                    >
+                                      <MessageCircle className="h-4 w-4" />
+                                      <span>Interview chat with guardian</span>
+                                    </button>
+                                  )}
         
                                   {/* Dynamic Tracking Status Box */}
                                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">

@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
-  Award,
   BookOpen,
   Building2,
   Check,
@@ -32,7 +31,6 @@ import { TeacherProfileRatings } from "./TeacherProfileRatings";
 
 export function TeacherProfileContent() {
   const {
-    allQuizzes,
     applications,
     currentUser,
     downloadingTeacherCardId,
@@ -59,10 +57,6 @@ export function TeacherProfileContent() {
   } = useAppContext();
 
   const tutor = viewingTeacherProfile;
-  const tutorQuizzes = useMemo(
-    () => allQuizzes.filter((quiz) => quiz.teacherId === tutor?.id),
-    [allQuizzes, tutor?.id],
-  );
   const approvedReviews = useMemo(
     () =>
       (tutor?.reviews || []).filter(
@@ -493,39 +487,6 @@ export function TeacherProfileContent() {
                 </div>
               </section>
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Award className="h-5 w-5 text-blue-700" />
-                    <h2 className="font-semibold text-slate-900">Quiz portfolio</h2>
-                  </div>
-                  <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800">
-                    {tutorQuizzes.length}
-                  </span>
-                </div>
-                {tutorQuizzes.length === 0 ? (
-                  <div className="mt-4 rounded-xl bg-slate-50 px-3 py-4 text-center">
-                    <p className="text-sm text-slate-500">No quizzes published yet.</p>
-                  </div>
-                ) : (
-                  <ul className="mt-4 space-y-2">
-                    {tutorQuizzes.map((quiz) => (
-                      <li
-                        key={quiz.id}
-                        className="rounded-xl border border-slate-200 px-3.5 py-3"
-                      >
-                        <p className="line-clamp-2 text-sm font-medium text-slate-800">
-                          {quiz.questionText}
-                        </p>
-                        <p className="mt-2 text-xs text-slate-500">
-                          {quiz.subject} · {quiz.gradeLevel}
-                          {quiz.topic ? ` · ${quiz.topic}` : ""}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
             </aside>
           </div>
         </section>

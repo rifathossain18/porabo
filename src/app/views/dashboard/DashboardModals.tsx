@@ -1,7 +1,5 @@
-import { QuizDashboard } from "../../../components/QuizDashboard";
 import { MapPin, Phone, Navigation, GraduationCap, Search, Check, Send, Star, X, Info, Activity, RefreshCw, User as UserIcon, History, CalendarDays, Clock3, ShieldCheck, Wallet } from "lucide-react";
 import { Area } from "recharts";
-import { cfD1 } from "../../../lib/cloudflareD1";
 import { TutorDetailModal } from "../../../components/TutorDetailModal";
 import { DistrictSelect } from "../../../components/DistrictSelect";
 import { QRCodeModal } from "../../../components/QRCodeModal";
@@ -12,10 +10,6 @@ import { useAppContext } from "../../AppContext";
 
 export function DashboardModals() {
   const {
-    allQuizzes,
-    setAllQuizzes,
-    isQuizDashboardOpen,
-    setIsQuizDashboardOpen,
     currentUser,
     selectedTutorForDetailModal,
     setSelectedTutorForDetailModal,
@@ -589,11 +583,6 @@ export function DashboardModals() {
                     handleOpenTeacherProfile(tutorId);
                   }}
                   isStudentViewer={currentUser?.role === "STUDENT"}
-                  quizPoints={
-                    allQuizzes.filter(
-                      (q) => q.teacherId === selectedTutorForDetailModal.id,
-                    ).length
-                  }
                 />
               )}
         
@@ -938,21 +927,6 @@ export function DashboardModals() {
                 type={qrModalData.type}
               />
         
-              {/* MODAL: QUIZ DASHBOARD */}
-              {isQuizDashboardOpen && currentUser?.role === "TUTOR" && (
-                <QuizDashboard
-                  isOpen={isQuizDashboardOpen}
-                  onClose={() => setIsQuizDashboardOpen(false)}
-                  currentUser={currentUser}
-                  allQuizzes={allQuizzes}
-                  onRefresh={async () => {
-                    const freshQuizzes = await cfD1.getQuizzes();
-                    setAllQuizzes(freshQuizzes);
-                  }}
-                />
-              )}
-        
-      
     </>
   );
 }

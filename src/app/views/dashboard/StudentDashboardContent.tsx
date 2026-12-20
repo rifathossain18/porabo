@@ -1,6 +1,7 @@
-import { useMemo } from "react";
-import { MapPin, CheckCircle2, Unlock, Phone, Download, Users, PlusCircle, Check, BookOpen, Star, Clock, Filter, CheckCircle, GraduationCap, Info, Eye, User as UserIcon, CheckSquare, Sun } from "lucide-react";
+import { useMemo, useState } from "react";
+import { MapPin, CheckCircle2, Unlock, Phone, Download, Users, PlusCircle, Check, BookOpen, Star, Clock, Filter, CheckCircle, GraduationCap, Info, Eye, User as UserIcon, CheckSquare, Sun, MessageCircle } from "lucide-react";
 import { Area } from "recharts";
+import { ChatCenter } from "../../../components/ChatCenter";
 import { GenderAvatar } from "../../../components/GenderAvatar";
 import { EmptyInboxIllustration } from "../../../components/EmptyStateIllustrations";
 import { PostCountdown } from "../../../components/PostCountdown";
@@ -8,6 +9,7 @@ import { getTutorRatingSummary } from "../../../lib/ratings";
 import { useAppContext } from "../../AppContext";
 
 export function StudentDashboardContent() {
+  const [chatApplicationId, setChatApplicationId] = useState<string | null>(null);
   const {
     currentUser,
     setSelectedTutorForDetailModal,
@@ -74,6 +76,13 @@ export function StudentDashboardContent() {
   if (!currentUser || currentUser.role !== "STUDENT") return null;
   return (
     <>
+      {chatApplicationId && (
+        <ChatCenter
+          currentUser={currentUser}
+          initialApplicationId={chatApplicationId}
+          onClose={() => setChatApplicationId(null)}
+        />
+      )}
       <div className="space-y-6">
                     {/* Student Top Banner */}
                     <div className="bg-gradient-to-r from-emerald-50 via-emerald-50 to-emerald-50 border border-emerald-700/50 rounded-3xl p-5 sm:p-7 shadow-xl shadow-emerald-950/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -292,6 +301,16 @@ export function StudentDashboardContent() {
                                     </div>
         
                                   <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                                    {(app.status === "PENDING" || isAccepted) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setChatApplicationId(app.id)}
+                                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+                                      >
+                                        <MessageCircle className="h-3.5 w-3.5" />
+                                        <span>Interview chat</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() =>

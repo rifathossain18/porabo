@@ -15,7 +15,6 @@ interface AppViewDataOptions {
   applications: TuitionApplication[];
   notifications: NotificationItem[];
   tuitionPosts: TuitionPost[];
-  allQuizzes: { teacherId: string }[];
   allUsers: User[];
   bookmarkedPostIds: string[];
   hiddenPostIds: string[];
@@ -37,7 +36,6 @@ export function useAppViewData({
   applications,
   notifications,
   tuitionPosts,
-  allQuizzes,
   allUsers,
   bookmarkedPostIds,
   hiddenPostIds,
@@ -365,20 +363,8 @@ export function useAppViewData({
     const rawApps = applications.filter((application) =>
       myPostIds.has(application.postId),
     );
-    const quizCountByTeacher = new Map<string, number>();
-    allQuizzes.forEach((quiz) => {
-      quizCountByTeacher.set(
-        quiz.teacherId,
-        (quizCountByTeacher.get(quiz.teacherId) || 0) + 1,
-      );
-    });
-
-    return rawApps.sort(
-      (a, b) =>
-        (quizCountByTeacher.get(b.tutorId) || 0) -
-        (quizCountByTeacher.get(a.tutorId) || 0),
-    );
-  }, [applications, studentMyPosts, allQuizzes, currentUser]);
+    return rawApps.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [applications, studentMyPosts, currentUser]);
 
   const myAcceptedApplications = useMemo(() => {
     if (!currentUser || currentUser.role !== "STUDENT") return [];

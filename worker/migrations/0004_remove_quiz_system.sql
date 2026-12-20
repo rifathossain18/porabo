@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS exam_results;
+DROP TABLE IF EXISTS exam_sets;
+DROP TABLE IF EXISTS quizzes;

@@ -1,6 +1,3 @@
-import { QuizDashboard } from "../../components/QuizDashboard";
-import { StudentExamView } from "../../components/StudentExamView";
-
 import React, { useState, useEffect, useRef } from "react";
 import {
   MapPin,
@@ -163,12 +160,6 @@ import { useAppContext } from "../AppContext";
 export function LandingGate() {
   const {
     checkIsAdminRoute,
-    allQuizzes,
-    setAllQuizzes,
-    isQuizDashboardOpen,
-    setIsQuizDashboardOpen,
-    activeExamId,
-    setActiveExamId,
     isAdminView,
     setIsAdminView,
     globalSearchQuery,

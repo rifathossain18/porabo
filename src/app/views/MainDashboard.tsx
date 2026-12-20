@@ -24,12 +24,6 @@ const TutorDashboardContent = lazy(() =>
 export function MainDashboard() {
   const {
     checkIsAdminRoute,
-    allQuizzes,
-    setAllQuizzes,
-    isQuizDashboardOpen,
-    setIsQuizDashboardOpen,
-    activeExamId,
-    setActiveExamId,
     isAdminView,
     setIsAdminView,
     globalSearchQuery,
@@ -296,8 +290,7 @@ export function MainDashboard() {
       selectedTutorForDetailModal ||
       isResubmitModalOpen ||
       isProfileModalOpen ||
-      qrModalData.isOpen ||
-      isQuizDashboardOpen,
+      qrModalData.isOpen,
   );
 
   // VIEW: MAIN APPLICATION DASHBOARD (STUDENT / TEACHER)

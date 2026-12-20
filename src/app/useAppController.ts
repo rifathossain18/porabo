@@ -29,25 +29,6 @@ import { useAppInteractionActions } from "./useAppInteractionActions";
 import { useAppSyncEffects } from "./useAppSyncEffects";
 
 export function useAppController() {
-  const [allQuizzes, setAllQuizzes] = useState<any[]>([]);
-  const [isQuizDashboardOpen, setIsQuizDashboardOpen] = useState(false);
-  const [activeExamId, setActiveExamId] = useState<string | null>(null);
-
-  // Sync exam ID with URL hash
-  useEffect(() => {
-    const handleHashChange = () => {
-      if (window.location.hash.startsWith("#/exam/")) {
-        setActiveExamId(window.location.hash.replace("#/exam/", ""));
-      } else {
-        setActiveExamId(null);
-      }
-    };
-
-    handleHashChange(); // Check on initial load
-    window.addEventListener("hashchange", handleHashChange);
-    return () => window.removeEventListener("hashchange", handleHashChange);
-  }, []);
-
   const { checkIsAdminRoute, isAdminView, setIsAdminView } = useAdminRoute();
 
   // Global Real-time Search Query (Displayed only for tutors in Teacher View)
@@ -204,13 +185,11 @@ export function useAppController() {
 
     const refreshFromAPI = async () => {
       try {
-        const [apiUsers, apiPosts, apiApps, apiQuizzes] = await Promise.all([
+        const [apiUsers, apiPosts, apiApps] = await Promise.all([
           cfD1.getUsers(),
           cfD1.getPosts(),
           cfD1.getApplications(),
-          cfD1.getQuizzes(),
         ]);
-        setAllQuizzes(apiQuizzes);
         if (cancelled) return;
         setAllUsers(apiUsers);
         setTuitionPosts(filterActive70DayPosts(apiPosts));
@@ -342,7 +321,7 @@ export function useAppController() {
   const [ratingSubjectMastery, setRatingSubjectMastery] = useState<number>(0);
   const [ratingTeachingStyle, setRatingTeachingStyle] = useState<number>(0);
   const [ratingComment, setRatingComment] = useState<string>(
-    "Outstanding mentor! Highly punctual, excellent conceptual clarity, and weekly practice exams.",
+    "Outstanding mentor! Highly punctual, excellent conceptual clarity, and consistent weekly practice.",
   );
   const [ratingReviewerRole, setRatingReviewerRole] = useState<string>(
     "Mrs. Nasreen (Guardian, Class 10)",
@@ -571,7 +550,6 @@ export function useAppController() {
     applications,
     notifications,
     tuitionPosts,
-    allQuizzes,
     allUsers,
     bookmarkedPostIds,
     hiddenPostIds,
@@ -673,12 +651,6 @@ export function useAppController() {
 
   return {
     checkIsAdminRoute,
-    allQuizzes,
-    setAllQuizzes,
-    isQuizDashboardOpen,
-    setIsQuizDashboardOpen,
-    activeExamId,
-    setActiveExamId,
     isAdminView,
     setIsAdminView,
     globalSearchQuery,

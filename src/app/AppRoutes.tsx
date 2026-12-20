@@ -1,11 +1,6 @@
 import { lazy, Suspense } from "react";
 import { useAppContext } from "./AppContext";
 
-const StudentExamRoute = lazy(() =>
-  import("./views/StudentExamRoute").then((module) => ({
-    default: module.StudentExamRoute,
-  })),
-);
 const AdminRoute = lazy(() =>
   import("./views/AdminRoute").then((module) => ({
     default: module.AdminRoute,
@@ -34,7 +29,6 @@ const MainDashboard = lazy(() =>
 
 export function AppRoutes() {
   const {
-    activeExamId,
     isAdminView,
     currentUser,
     showAuthForm,
@@ -43,8 +37,7 @@ export function AppRoutes() {
   } = useAppContext();
 
   let route;
-  if (activeExamId) route = <StudentExamRoute />;
-  else if (isAdminView) route = <AdminRoute />;
+  if (isAdminView) route = <AdminRoute />;
   else if (!currentUser && !showAuthForm) route = <LandingGate />;
   else if (!currentUser) route = <AuthenticationGate />;
   else if (viewingTeacherProfileId && viewingTeacherProfile) {

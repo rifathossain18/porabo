@@ -26,7 +26,6 @@ interface TutorDetailModalProps {
   onAcceptTutor?: (app: TuitionApplication) => void;
   onOpenFullProfile?: (tutorId: string) => void;
   isStudentViewer?: boolean;
-  quizPoints?: number; // নতুন প্রপ
 }
 
 export const CATEGORY_TOOLTIPS = {
@@ -39,13 +38,13 @@ export const CATEGORY_TOOLTIPS = {
   subjectMastery: {
     title: "Subject Mastery & Conceptual Clarity",
     description:
-      "Evaluates syllabus mastery, clarity in breaking down advanced formulas and theorems, and verified student academic exam improvements.",
+      "Evaluates syllabus mastery, clarity in breaking down advanced formulas and theorems, and verified student academic progress.",
     metric: "Verified Degree • Board & Cambridge Curriculum",
   },
   teachingStyle: {
     title: "Teaching Pedagogy & Student Engagement",
     description:
-      "Measures patience, adaptive pacing tailored to student learning speed, weekly evaluation tests, and motivational mentorship.",
+      "Measures patience, adaptive pacing tailored to student learning speed, regular progress evaluations, and motivational mentorship.",
     metric: "96% Positive Student Feedback • Regular Mock Tests",
   },
 };
@@ -58,7 +57,6 @@ export const TutorDetailModal: React.FC<TutorDetailModalProps> = ({
   onAcceptTutor,
   onOpenFullProfile,
   isStudentViewer = true,
-  quizPoints = 0, // ডিফল্ট 0
 }) => {
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
 
@@ -131,14 +129,6 @@ export const TutorDetailModal: React.FC<TutorDetailModalProps> = ({
               <span className="text-slate-600 font-medium">
                 {tutor.yearsOfExperience || 4}+ Years Experience
               </span>
-              {quizPoints > 0 && (
-                <>
-                  <span className="text-slate-600">&bull;</span>
-                  <span className="text-blue-700 font-bold bg-blue-500/10 px-2 py-0.5 rounded-md border border-blue-500/30 flex items-center gap-1">
-                    🏆 {quizPoints} Quiz Points
-                  </span>
-                </>
-              )}
             </p>
 
             {application && (

@@ -94,6 +94,3 @@ CREATE TABLE IF NOT EXISTS google_identities (
   createdAt TEXT NOT NULL,
   FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
 );
-
--- ========== EXAM RESULTS ==========
-ALTER TABLE exam_results ADD COLUMN answers TEXT;

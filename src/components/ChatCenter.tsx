@@ -6,9 +6,10 @@ import type { ChatConversation, ChatMessage, User } from "../lib/types";
 interface ChatCenterProps {
   currentUser: User;
   onClose: () => void;
+  initialApplicationId?: string;
 }
 
-export function ChatCenter({ currentUser, onClose }: ChatCenterProps) {
+export function ChatCenter({ currentUser, onClose, initialApplicationId }: ChatCenterProps) {
   const [chats, setChats] = useState<ChatConversation[]>([]);
   const [activeChat, setActiveChat] = useState<ChatConversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -19,14 +20,23 @@ export function ChatCenter({ currentUser, onClose }: ChatCenterProps) {
 
   const loadChats = useCallback(async () => {
     try {
-      setChats(await cfD1.getChats());
+      const loadedChats = await cfD1.getChats();
+      setChats(loadedChats);
+      if (initialApplicationId) {
+        const existingChat = loadedChats.find(
+          (chat) => chat.applicationId === initialApplicationId,
+        );
+        const chat = existingChat || await cfD1.openChat(initialApplicationId);
+        setActiveChat(chat);
+        if (!existingChat) setChats(await cfD1.getChats());
+      }
       setError(null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Unable to load chats.");
     } finally {
       setLoadingChats(false);
     }
-  }, []);
+  }, [initialApplicationId]);
 
   const loadMessages = useCallback(async (chat: ChatConversation) => {
     try {

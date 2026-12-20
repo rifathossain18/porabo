@@ -295,6 +295,14 @@ class CloudflareD1Service {
     return this.apiFetch<ChatConversation[]>('/api/chats');
   }
 
+  async openChat(applicationId: string): Promise<ChatConversation> {
+    const result = await this.apiFetch<{ conversation: ChatConversation }>('/api/chats/open', {
+      method: 'POST',
+      body: JSON.stringify({ applicationId }),
+    });
+    return result.conversation;
+  }
+
   async getChatMessages(conversationId: string, admin = false): Promise<ChatMessage[]> {
     const basePath = admin ? '/api/admin/chats' : '/api/chats';
     const result = await this.apiFetch<{ messages: ChatMessage[] }>(
@@ -338,50 +346,6 @@ class CloudflareD1Service {
       method: 'POST',
       body: JSON.stringify({ banned, reason }),
     });
-  }
-
-  // ============ QUIZZES & EXAMS ============
-  async getQuizzes(): Promise<any[]> {
-    try {
-      const quizzes = await this.apiFetch<any[]>('/api/quizzes');
-      return quizzes.map((q: any) => ({
-        ...q,
-        options: typeof q.options === 'string' ? JSON.parse(q.options)
-          : Array.isArray(q.options) ? q.options : [],
-      }));
-    } catch { return []; }
-  }
-
-  async saveQuiz(quiz: any): Promise<boolean> {
-    try {
-      await this.apiFetch('/api/quizzes', { method: 'POST', body: JSON.stringify(quiz) });
-      return true;
-    } catch { return false; }
-  }
-
-  async createExamSet(exam: any): Promise<{ success: boolean; examId?: string }> {
-    try {
-      return await this.apiFetch('/api/exams', { method: 'POST', body: JSON.stringify(exam) });
-    } catch { return { success: false }; }
-  }
-
-  async getExamSet(id: string): Promise<any> {
-    try { return await this.apiFetch(`/api/exams/${id}`); }
-    catch (err: any) { throw new Error(err.message); }
-  }
-
-  async submitExamResult(payload: {
-    examSetId: string;
-    studentId?: string;
-    studentName?: string;
-    answers: number[];
-  }): Promise<{ score: number; total: number } | null> {
-    try {
-      return await this.apiFetch<{ score: number; total: number }>(
-        `/api/exams/${payload.examSetId}/submit`,
-        { method: 'POST', body: JSON.stringify(payload) }
-      );
-    } catch { return null; }
   }
 
   async exportFullD1Dump(): Promise<string> {

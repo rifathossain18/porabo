@@ -194,6 +194,71 @@ async function getChatConversation(
   ).bind(conversationId).first<ChatConversationRow>();
 }
 
+async function openChatConversation(
+  env: Env,
+  applicationId: string,
+  userId: string,
+): Promise<ChatConversationRow | null> {
+  const application = await env.DB.prepare(
+    `SELECT a.id AS applicationId, a.postId, a.tutorId, a.status, a.data AS applicationData,
+            a.createdAt, a.updatedAt, p.studentId
+     FROM tuition_applications a
+     LEFT JOIN tuition_posts p ON p.id = a.postId
+     WHERE a.id = ?`,
+  ).bind(applicationId).first<{
+    applicationId: string;
+    postId: string;
+    tutorId: string;
+    status: string;
+    applicationData: string;
+    createdAt: string;
+    updatedAt: string;
+    studentId: string | null;
+  }>();
+  if (!application || !['PENDING', 'ACCEPTED'].includes(application.status)) {
+    return null;
+  }
+  const applicationData = JSON.parse(application.applicationData);
+  const studentId = application.studentId || applicationData.studentId;
+  if (!studentId || (userId !== application.tutorId && userId !== studentId)) {
+    return null;
+  }
+
+  const conversationId = `chat_${applicationId}`;
+  const existing = await getChatConversation(env, conversationId);
+  if (existing) {
+    const lastActivityAt = new Date(existing.lastMessageAt).getTime();
+    return Number.isFinite(lastActivityAt) &&
+      lastActivityAt >= Date.now() - 30 * 24 * 60 * 60 * 1000
+      ? existing
+      : null;
+  }
+
+  const applicationUpdatedAt = new Date(application.updatedAt || application.createdAt).getTime();
+  if (
+    !Number.isFinite(applicationUpdatedAt) ||
+    applicationUpdatedAt < Date.now() - 30 * 24 * 60 * 60 * 1000
+  ) {
+    return null;
+  }
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO chat_conversations
+     (id, applicationId, postId, studentId, tutorId, createdAt, lastMessageAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    conversationId,
+    applicationId,
+    application.postId,
+    studentId,
+    application.tutorId,
+    now,
+    now,
+  ).run();
+  return getChatConversation(env, conversationId);
+}
+
 async function rateLimit(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
   const row: any = await env.DB.prepare(
     'SELECT attemptCount, firstAttemptAt FROM admin_login_attempts WHERE ip = ?'
@@ -1884,6 +1949,25 @@ export default {
         return jsonResponse((rows.results || []).map(formatChatConversation));
       }
 
+      if (path === '/api/chats/open' && method === 'POST') {
+        const ctx = await getAuth(request, env);
+        if (!ctx.user) return errorResponse('Google sign-in required', 401);
+        const body = await parseBody(request);
+        const applicationId = String(body.applicationId || '').trim();
+        if (!applicationId || applicationId.length > 200) {
+          return errorResponse('A valid application is required');
+        }
+        const conversation = await openChatConversation(
+          env,
+          applicationId,
+          ctx.user.userId,
+        );
+        if (!conversation) {
+          return errorResponse('This interview chat is unavailable or has expired', 404);
+        }
+        return jsonResponse({ conversation: formatChatConversation(conversation) });
+      }
+
       const chatMessagesMatch = path.match(/^\/api\/chats\/([^/]+)\/messages$/);
       if (chatMessagesMatch) {
         const ctx = await getAuth(request, env);
@@ -2076,87 +2160,6 @@ export default {
         await env.DB.prepare(
           'UPDATE chat_reports SET status = ? WHERE id = ?',
         ).bind(body.status, decodeURIComponent(chatReportStatusMatch[1])).run();
-        return jsonResponse({ success: true });
-      }
-
-      // ========== QUIZZES ==========
-      if (path === '/api/quizzes' && method === 'GET') {
-        try {
-          const result = await env.DB.prepare('SELECT * FROM quizzes ORDER BY createdAt DESC').all();
-          return jsonResponse(result.results || []);
-        } catch { return jsonResponse([]); }
-      }
-
-      if (path === '/api/quizzes' && method === 'POST') {
-        const ctx = await getAuth(request, env);
-        if (!ctx.isAdmin && ctx.user?.role !== 'TUTOR') return errorResponse('Only tutors', 403);
-        const q = await parseBody(request);
-        await env.DB.prepare(
-          `INSERT INTO quizzes (id, teacherId, teacherName, subject, gradeLevel, topic, questionText, options, correctIndex, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(q.id, q.teacherId, q.teacherName, q.subject, q.gradeLevel, q.topic || '', q.questionText, JSON.stringify(q.options), q.correctIndex, new Date().toISOString()).run();
-        return jsonResponse({ success: true });
-      }
-
-      // ========== EXAMS ==========
-      if (path === '/api/exams' && method === 'POST') {
-        const ctx = await getAuth(request, env);
-        if (!ctx.isAdmin && ctx.user?.role !== 'TUTOR') return errorResponse('Only tutors', 403);
-        const e = await parseBody(request);
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-        await env.DB.prepare(
-          `INSERT INTO exam_sets (id, teacherId, teacherName, title, questionIds, timeLimit, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(e.id, e.teacherId, e.teacherName, e.title, JSON.stringify(e.questionIds), e.timeLimit, new Date().toISOString(), expiresAt).run();
-        return jsonResponse({ success: true, examId: e.id });
-      }
-
-      if (path.startsWith('/api/exams/') && !path.includes('/submit') && method === 'GET') {
-        const id = path.replace('/api/exams/', '');
-        const exam: any = await env.DB.prepare('SELECT * FROM exam_sets WHERE id = ?').bind(id).first();
-        if (!exam) return errorResponse('Exam not found', 404);
-        if (new Date(exam.expiresAt) < new Date()) {
-          await env.DB.prepare('DELETE FROM exam_sets WHERE id = ?').bind(id).run();
-          return errorResponse('Exam expired', 410);
-        }
-        const ids = JSON.parse(exam.questionIds);
-        const ph = ids.map(() => '?').join(',');
-        const qs = await env.DB.prepare(`SELECT id, questionText, options FROM quizzes WHERE id IN (${ph})`).bind(...ids).all();
-        return jsonResponse({
-          ...exam,
-          questions: (qs.results || []).map((q: any) => ({ id: q.id, questionText: q.questionText, options: JSON.parse(q.options) })),
-        });
-      }
-
-      if (path.startsWith('/api/exams/') && path.endsWith('/submit') && method === 'POST') {
-        const examId = path.replace('/api/exams/', '').replace('/submit', '');
-        const body = await parseBody(request);
-        const answers = Array.isArray(body.answers) ? body.answers : [];
-        const exam: any = await env.DB.prepare('SELECT * FROM exam_sets WHERE id = ?').bind(examId).first();
-        if (!exam) return errorResponse('Exam not found', 404);
-        const ids = JSON.parse(exam.questionIds);
-        const ph = ids.map(() => '?').join(',');
-        const qs = await env.DB.prepare(`SELECT id, correctIndex FROM quizzes WHERE id IN (${ph})`).bind(...ids).all();
-        const map = new Map((qs.results || []).map((q: any) => [q.id, q]));
-        let score = 0;
-        ids.forEach((qid: string, i: number) => {
-          const q: any = map.get(qid);
-          if (q && answers[i] === q.correctIndex) score++;
-        });
-        const rid = `res_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        await env.DB.prepare(
-          `INSERT INTO exam_results (id, examSetId, studentId, studentName, score, total, answers, completedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(rid, examId, body.studentId || 'anon', body.studentName || 'Anon', score, ids.length, JSON.stringify(answers), new Date().toISOString()).run();
-        return jsonResponse({ success: true, score, total: ids.length, resultId: rid });
-      }
-
-      if (path.startsWith('/api/exams/') && method === 'DELETE') {
-        const ctx = await getAuth(request, env);
-        if (!ctx.isAdmin && !ctx.user) return errorResponse('Unauthorized', 401);
-        const id = path.replace('/api/exams/', '');
-        if (!ctx.isAdmin) {
-          const e: any = await env.DB.prepare('SELECT teacherId FROM exam_sets WHERE id = ?').bind(id).first();
-          if (e && e.teacherId !== ctx.user!.userId) return errorResponse('Forbidden', 403);
-        }
-        await env.DB.prepare('DELETE FROM exam_sets WHERE id = ?').bind(id).run();
         return jsonResponse({ success: true });
       }
 
